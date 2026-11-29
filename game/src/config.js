@@ -91,3 +91,63 @@ export const RENDER = {
   skyBottom: '#e2f5ff',
   fog: '#cfeafd',
 };
+
+/* ------------------------------------------------------------- RUNEWRIGHT */
+
+// The four runes the player carries, in the order they read in the spell grammar. Q, (Shift+)W, E
+// and R press them; W stays walk-forward, so KUKUH takes Shift to start a phrase without walking.
+export const RUNES = ['BALIK', 'KUKUH', 'SULAP', 'JADI'];
+export const RUNE_KEY = { BALIK: 'Q', KUKUH: 'W', SULAP: 'E', JADI: 'R' };
+export const RUNE_COLOR = {
+  BALIK: '#63f5d6',
+  KUKUH: '#f2c14e',
+  SULAP: '#b78cff',
+  JADI: '#ff8a5c',
+};
+
+// CAHAYA is the battery every spell burns: 8 light per rune, so a three-rune phrase costs 24. At 0
+// the screen goes black and the wizard can only wait for the slow dead regen to bring it back.
+// ESENSI is the purse: 1 per dug cube, 2 for a rare one, and the mantle circles burn 1 per second.
+export const MAGIC = {
+  lightMax: 100,
+  runeCost: 8,
+  maxDraft: 3,
+  essencePerCube: 1,
+  essencePerRare: 2,
+  rareBlocks: [GLASS, WOOL_BLACK, FLOWER_POT],
+  collapseChance: 0.28,
+  collapseDepth: 2,
+  deadRegen: 2.5,
+  reviveAt: 8,
+};
+
+// GABEN: a small dark cube born from a misspoken phrase. It drifts to the player and eats 4 light a
+// second while it is touching; BALIK aimed at it pops it.
+export const GABEN = {
+  speed: 1.5,
+  drain: 4,
+  touch: 0.85,
+  spawnAhead: 1.8,
+  spawnRise: 1.2,
+  killRadius: 0.9,
+  max: 10,
+  size: 0.42,
+};
+
+// MANTEL rings: standing in one refills light 6 a second while it eats 1 essence a second.
+export const MANTLE = {
+  spots: [[36, 68], [64, 62], [28, 48]],
+  radius: 1.7,
+  height: 2.6,
+  lightPerSec: 6,
+  essencePerSec: 1,
+};
+
+// Magic-made rubble: bright rune sparks that fade, so every spell is visibly noisy.
+export const PARTICLE = {
+  burst: 9,
+  life: 0.85,
+  speed: 2.4,
+  gravity: 7,
+  size: 0.06,
+};

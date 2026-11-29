@@ -9,6 +9,7 @@ import {
   GRASS,
   GRAVEL,
   LEAVES,
+  MANTLE,
   PLANK,
   STONE,
   WOOD,
@@ -288,6 +289,17 @@ function plantTree(world, x, z, random) {
   }
 }
 
+/** Three mantle rings on open ground, each sat on its own surface so the ring lies flat. */
+function scatterMantles(world) {
+  const mantles = [];
+  for (const [x, z] of MANTLE.spots) {
+    const ground = world.topAt(x, z);
+    if (ground < 1) continue;
+    mantles.push({ x: x + 0.5, y: ground + 1, z: z + 0.5 });
+  }
+  return mantles;
+}
+
 /** Build the whole world and report where the player wakes up and where the cabin stands. */
 export function buildWorld(random) {
   const seed = Math.floor(random() * 0xffffffff);
@@ -307,5 +319,6 @@ export function buildWorld(random) {
     spawn: { x: SPAWN.x, y: baseY + 1, z: SPAWN.z },
     baseY,
     cabin: { x: (HUT.x0 + HUT.x1 + 1) / 2, z: (HUT.z0 + HUT.z1 + 1) / 2 },
+    mantles: scatterMantles(world),
   };
 }

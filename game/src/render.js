@@ -10,12 +10,17 @@ import {
   CAMERA,
   DIRT,
   FLOWER_POT,
+  GABEN,
   GLASS,
   GRASS,
   GRAVEL,
   LEAVES,
+  MAGIC,
+  MANTLE,
+  PARTICLE,
   PLANK,
   RENDER,
+  RUNE_COLOR,
   STONE,
   VIEW,
   WOOD,
@@ -733,6 +738,223 @@ export function createRenderer(canvas) {
     ctx.fillText(text, x, y);
   }
 
+  /* ------------------------------------------------------------ runewright */
+
+  /** One glowing ground ring around a mantle, projected point by point so it lies on the terrain. */
+  function drawRing(camera, mantle, radius, color, width, alpha) {
+    const segments = 36;
+    ctx.beginPath();
+    let started = false;
+    for (let i = 0; i <= segments; i += 1) {
+      const angle = (i / segments) * Math.PI * 2;
+      const v = camera.toCamera(
+        mantle.x + Math.cos(angle) * radius,
+        mantle.y + 0.04,
+        mantle.z + Math.sin(angle) * radius,
+      );
+      if (v.z < NEAR) {
+        started = false;
+        continue;
+      }
+      const px = VIEW.width / 2 + (v.x * camera.focal) / v.z;
+      const py = VIEW.height / 2 - (v.y * camera.focal) / v.z;
+      if (!started) {
+        ctx.moveTo(px, py);
+        started = true;
+      } else {
+        ctx.lineTo(px, py);
+      }
+    }
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  }
+
+  function drawMantles(game) {
+    if (!game.mantles) return;
+    const camera = game.camera;
+    const pulse = 0.5 + 0.5 * Math.sin(game.run.time * 2.4);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const mantle of game.mantles) {
+      drawRing(camera, mantle, MANTLE.radius, '#63f5d6', 2.4, 0.32 + 0.28 * pulse);
+      drawRing(camera, mantle, MANTLE.radius * 0.62, '#b78cff', 1.4, 0.2 + 0.16 * pulse);
+    }
+    ctx.restore();
+  }
+
+  /** Bright rune sparks: every magic dig and every popped GABEN leaves a noisy burst. */
+  function drawParticles(game) {
+    const camera = game.camera;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const particle of game.particles) {
+      const v = camera.toCamera(particle.x, particle.y, particle.z);
+      if (v.z < NEAR) continue;
+      const px = VIEW.width / 2 + (v.x * camera.focal) / v.z;
+      const py = VIEW.height / 2 - (v.y * camera.focal) / v.z;
+      const size = Math.max(1, (camera.focal * PARTICLE.size) / v.z);
+      ctx.globalAlpha = Math.min(1, Math.max(0, particle.life / particle.max) * 1.3);
+      ctx.fillStyle = particle.color;
+      ctx.beginPath();
+      ctx.arc(px, py, size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** A GABEN: a small dark cube with a violet halo, bobbing in the air as it closes in. */
+  function drawGabens(game) {
+    const camera = game.camera;
+    ctx.save();
+    for (const gaben of game.gabens.list) {
+      const bob = Math.sin(gaben.phase) * 0.09;
+      const v = camera.toCamera(gaben.x, gaben.y + bob, gaben.z);
+      if (v.z < NEAR) continue;
+      const px = VIEW.width / 2 + (v.x * camera.focal) / v.z;
+      const py = VIEW.height / 2 - (v.y * camera.focal) / v.z;
+      const size = Math.max(5, (camera.focal * GABEN.size) / v.z);
+      const half = size / 2;
+
+      ctx.globalCompositeOperation = 'lighter';
+      const glow = ctx.createRadialGradient(px, py, size * 0.2, px, py, size * 1.7);
+      glow.addColorStop(0, 'rgba(150, 110, 255, 0.5)');
+      glow.addColorStop(1, 'rgba(90, 50, 180, 0)');
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(px, py, size * 1.7, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#141020';
+      ctx.fillRect(px - half, py - half, size, size);
+      ctx.fillStyle = '#2a2340';
+      ctx.fillRect(px - half, py - half, size, size * 0.3);
+      ctx.strokeStyle = 'rgba(160, 130, 255, 0.85)';
+      ctx.lineWidth = Math.max(1, size * 0.07);
+      ctx.strokeRect(px - half, py - half, size, size);
+      ctx.fillStyle = 'rgba(205, 188, 255, 0.9)';
+      const eye = Math.max(1, size * 0.08);
+      ctx.fillRect(px - size * 0.18, py - size * 0.02, eye, eye);
+      ctx.fillRect(px + size * 0.1, py - size * 0.02, eye, eye);
+    }
+    ctx.restore();
+  }
+
+  function drawLightHud(game) {
+    const magic = game.magic;
+    const x = 18;
+    const y = 24;
+    const w = 196;
+    const h = 16;
+
+    ctx.fillStyle = 'rgba(6, 10, 16, 0.62)';
+    ctx.fillRect(x - 8, y - 22, w + 16, 70);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x - 7.5, y - 21.5, w + 15, 69);
+
+    label('CAHAYA', x, y - 9, 10, 'rgba(190, 230, 255, 0.75)', 'left');
+    label(String(Math.ceil(magic.light)), x + w, y - 9, 11, '#e8fbff', 'right');
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.fillRect(x, y, w, h);
+    const ratio = Math.max(0, Math.min(1, magic.light / MAGIC.lightMax));
+    const bar = ctx.createLinearGradient(x, 0, x + w, 0);
+    if (magic.dead) {
+      bar.addColorStop(0, '#3a3f46');
+      bar.addColorStop(1, '#5a626c');
+    } else {
+      bar.addColorStop(0, '#2ee6c4');
+      bar.addColorStop(0.6, '#63f5d6');
+      bar.addColorStop(1, ratio > 0.4 ? '#f2c14e' : '#ff6b5c');
+    }
+    ctx.fillStyle = bar;
+    ctx.fillRect(x, y, w * ratio, h);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+
+    const ey = y + h + 15;
+    ctx.fillStyle = '#b78cff';
+    ctx.beginPath();
+    ctx.moveTo(x + 4, ey - 5);
+    ctx.lineTo(x + 9, ey);
+    ctx.lineTo(x + 4, ey + 5);
+    ctx.lineTo(x - 1, ey);
+    ctx.closePath();
+    ctx.fill();
+    label('ESENSI', x + 16, ey, 10, 'rgba(210, 190, 255, 0.8)', 'left');
+    label(String(Math.floor(magic.essence)), x + w, ey, 13, '#e5d8ff', 'right');
+  }
+
+  /** The composed phrase, name by name, at the bottom of the screen with its light price. */
+  function drawDraft(game) {
+    const magic = game.magic;
+    const cx = VIEW.width / 2;
+    const baseY = VIEW.height - 118;
+
+    if (magic.messageTimer > 0) {
+      label(magic.message, cx, baseY - 30, 13, magic.flash > 0 ? '#ff8a5c' : '#d8e6ff');
+    }
+
+    if (magic.draft.length === 0) {
+      label(
+        'Q BALIK   ⇧W KUKUH   E SULAP   R JADI   ·   klik untuk menutup ejaan',
+        cx,
+        baseY,
+        11,
+        'rgba(210, 230, 255, 0.42)',
+      );
+      return;
+    }
+
+    const pad = 9;
+    const height = 24;
+    const gap = 30;
+    ctx.font = 'bold 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const widths = magic.draft.map((name) => ctx.measureText(name).width + pad * 2);
+    let total = gap * (magic.draft.length - 1);
+    for (const width of widths) total += width;
+
+    let x = cx - total / 2;
+    for (let i = 0; i < magic.draft.length; i += 1) {
+      const name = magic.draft[i];
+      const width = widths[i];
+      const color = RUNE_COLOR[name] || '#ffffff';
+      ctx.fillStyle = 'rgba(8, 12, 20, 0.82)';
+      ctx.fillRect(x, baseY - height / 2, width, height);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x + 0.75, baseY - height / 2 + 0.75, width - 1.5, height - 1.5);
+      label(name, x + width / 2, baseY, 13, color);
+      x += width;
+      if (i < magic.draft.length - 1) {
+        label('→', x + gap / 2, baseY, 14, 'rgba(255, 255, 255, 0.45)');
+        x += gap;
+      }
+    }
+
+    label(
+      `− ${magic.draft.length * MAGIC.runeCost} CAHAYA`,
+      cx,
+      baseY + height / 2 + 12,
+      10,
+      'rgba(190, 230, 255, 0.6)',
+    );
+  }
+
+  /** CAHAYA 0: black screen, no HUD, only the wait for the battery to creep back. */
+  function drawBlackout(game) {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+    ctx.globalAlpha = 0.07 + 0.03 * Math.sin(game.run.time * 1.4);
+    label('MENUNGGU CAHAYA', VIEW.width / 2, VIEW.height / 2, 14, '#7f9bb8');
+    ctx.globalAlpha = 1;
+  }
+
   function drawHotbar(game) {
     const slots = game.run.slots;
     const size = 48;
@@ -778,11 +1000,12 @@ export function createRenderer(canvas) {
     ctx.lineWidth = 1;
     ctx.strokeRect(cx - 299.5, cy - 149.5, 599, 299);
 
-    label('VEINLIGHT', cx, cy - 92, 54, '#f2c14e');
-    label('A first-person voxel mine: dig it, stack it, build in it.', cx, cy - 42, 16, '#d8dce8');
-    label('WASD walk   Space jump   Mouse look', cx, cy + 4, 14, '#9fb0c6');
-    label('Left click dig   Right click place   1-5 pick a stack', cx, cy + 28, 14, '#9fb0c6');
-    label('Click to enter the mine', cx, cy + 86, 17, '#63f5d6');
+    label('VEINLIGHT', cx, cy - 104, 54, '#f2c14e');
+    label('A runewright voxel mine: spell the stone, spend the light.', cx, cy - 54, 16, '#d8dce8');
+    label('WASD walk   Space jump   Mouse look   1-5 pick a stack', cx, cy - 12, 14, '#9fb0c6');
+    label('Runes: Q BALIK   ⇧W KUKUH   E SULAP   R JADI', cx, cy + 14, 14, '#9fb0c6');
+    label('Compose 1-3 runes, then left click to dig or right click to build', cx, cy + 40, 13, '#7f93ab');
+    label('Click to enter the mine', cx, cy + 92, 17, '#63f5d6');
   }
 
   function draw(game, showHud) {
@@ -791,13 +1014,23 @@ export function createRenderer(canvas) {
     const faces = collectFaces(game);
     for (const record of faces) drawFace(record, camera);
 
+    drawMantles(game);
+    drawGabens(game);
+    drawParticles(game);
+
     if (!showHud) {
       drawIntro();
+      return;
+    }
+    if (game.magic.dead) {
+      drawBlackout(game);
       return;
     }
     if (game.run.target) drawTargetBox(camera, game.run.target);
     drawCrosshair();
     drawHotbar(game);
+    drawLightHud(game);
+    drawDraft(game);
   }
 
   return { draw };

@@ -1,20 +1,28 @@
-// The sandbox rules. step() advances the fixed simulation: it moves the player, syncs the camera,
-// aims the raycast, and turns held mouse buttons into digs and placements. Dug blocks are filed into
-// the five-stack pocket; the selected stack is what right click builds with.
-import { AIR, PLAYER, POCKET, STARTER } from './config.js';
+// The sandbox rules, now read through the Rune grammar. step() advances the fixed simulation: it
+// moves the player, syncs the camera, aims the raycast, reads queued runes into the open phrase and
+// turns held mouse buttons into spells. Plain right click still builds from the pocket; every dig and
+// every magical build is a composed phrase, paid for in CAHAYA, and digs pay out ESENSI.
+import { AIR, GABEN, MAGIC, MANTLE, PARTICLE, PLAYER, POCKET, RUNE_COLOR, STARTER, STONE } from './config.js';
 import { createCamera } from './camera.js';
+import { createGabens } from './gaben.js';
+import { createMagic } from './magic.js';
 import { createPlayer } from './player.js';
 import { raycastVoxel } from './raycast.js';
 import { buildWorld } from './world.js';
 
 const DIG_INTERVAL = 0.22; // holding the button repeats at this pace
 const PLACE_INTERVAL = 0.22;
+const RARE = new Set(MAGIC.rareBlocks);
 
 export function createGame(random) {
   const built = buildWorld(random);
   const { world, spawn } = built;
   const player = createPlayer(world);
   const camera = createCamera();
+  const magic = createMagic();
+  const gabens = createGabens();
+  const particles = [];
+  const mantles = built.mantles;
 
   const run = {
     time: 0,
@@ -46,6 +54,111 @@ export function createGame(random) {
     }
   }
 
+  /** A burst of fading rune sparks at a world point. */
+  function burst(x, y, z, color, count = PARTICLE.burst) {
+    for (let i = 0; i < count; i += 1) {
+      const theta = random() * Math.PI * 2;
+      const lift = random() * 2 - 0.6;
+      const speed = PARTICLE.speed * (0.35 + random() * 0.65);
+      particles.push({
+        x,
+        y,
+        z,
+        vx: Math.cos(theta) * speed,
+        vy: lift * speed,
+        vz: Math.sin(theta) * speed,
+        life: PARTICLE.life * (0.6 + random() * 0.4),
+        max: PARTICLE.life,
+        color,
+      });
+    }
+  }
+
+  function updateParticles(dt) {
+    for (let i = particles.length - 1; i >= 0; i -= 1) {
+      const p = particles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        particles.splice(i, 1);
+        continue;
+      }
+      p.vy -= PARTICLE.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+    }
+  }
+
+  /**
+   * A normal dig can shake the ceiling loose: the rock above drops into the hole. KUKUH suppresses
+   * this, which is the whole point of the sturdy phrase.
+   */
+  function collapseCeiling(x, y, z) {
+    if (random() > MAGIC.collapseChance) return;
+    let fillY = y;
+    for (let depth = 0; depth < MAGIC.collapseDepth; depth += 1) {
+      const sourceY = y + 1 + depth;
+      if (!world.solid(x, sourceY, z)) break;
+      if (!world.solid(x, sourceY + 1, z)) break; // a surface block, not a ceiling
+      const kind = world.get(x, sourceY, z);
+      world.set(x, sourceY, z, AIR);
+      world.set(x, fillY, z, kind);
+      fillY += 1;
+    }
+    burst(x + 0.5, y + 0.9, z + 0.5, '#b6a68a', 5);
+  }
+
+  /** Remove one cube by magic: into the pocket, plus essence, sparks, and maybe a collapse. */
+  function digCube(hit, sturdy) {
+    if (!hit) return false;
+    const kind = world.get(hit.x, hit.y, hit.z);
+    if (kind === AIR) return false;
+    world.set(hit.x, hit.y, hit.z, AIR);
+    pocket(kind);
+    magic.gainEssence(RARE.has(kind) ? MAGIC.essencePerRare : MAGIC.essencePerCube);
+    burst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, RUNE_COLOR.BALIK);
+    if (!sturdy) collapseCeiling(hit.x, hit.y, hit.z);
+    return true;
+  }
+
+  /** Build a line of cells against the hit face. `free` spends no pocket stock. */
+  function placeLine(hit, count, free) {
+    if (!hit) return false;
+    let x = hit.x + hit.nx;
+    let y = hit.y + hit.ny;
+    let z = hit.z + hit.nz;
+    let placed = false;
+
+    for (let i = 0; i < count; i += 1) {
+      const stack = run.slots[run.selected];
+      if (!stack || stack.kind === AIR || stack.count <= 0) break;
+      if (!world.inside(x, y, z)) break;
+      if (world.get(x, y, z) !== AIR) break;
+      if (player.overlapsBlock(x, y, z)) break; // never seal the builder inside a block
+
+      world.set(x, y, z, stack.kind);
+      if (!free) {
+        stack.count -= 1;
+        if (stack.count === 0) stack.kind = AIR;
+      }
+      burst(x + 0.5, y + 0.5, z + 0.5, RUNE_COLOR.JADI, 4);
+      placed = true;
+
+      x += hit.nx;
+      y += hit.ny;
+      z += hit.nz;
+    }
+    return placed;
+  }
+
+  function dig(hit) {
+    return digCube(hit, false);
+  }
+
+  function place(hit) {
+    return placeLine(hit, 1, false);
+  }
+
   function aim() {
     const direction = camera.forward;
     run.target = raycastVoxel(
@@ -57,27 +170,98 @@ export function createGame(random) {
     return run.target;
   }
 
-  function dig(hit) {
-    if (!hit) return;
-    const kind = world.get(hit.x, hit.y, hit.z);
-    if (kind === AIR) return;
-    world.set(hit.x, hit.y, hit.z, AIR);
-    pocket(kind);
+  /** Pop every GABEN the BALIK aim ray passes through. */
+  function clearGabens() {
+    const killed = gabens.killOnRay(
+      { x: camera.x, y: camera.y, z: camera.z },
+      camera.forward,
+      PLAYER.reach,
+      GABEN.killRadius,
+    );
+    for (const g of killed) burst(g.x, g.y, g.z, '#a98cff', 12);
+    return killed.length;
   }
 
-  function place(hit) {
-    if (!hit) return;
-    const stack = run.slots[run.selected];
-    if (!stack || stack.kind === AIR || stack.count <= 0) return;
-    const x = hit.x + hit.nx;
-    const y = hit.y + hit.ny;
-    const z = hit.z + hit.nz;
-    if (!world.inside(x, y, z)) return;
-    if (world.get(x, y, z) !== AIR) return;
-    if (player.overlapsBlock(x, y, z)) return; // never seal the builder inside a block
-    world.set(x, y, z, stack.kind);
-    stack.count -= 1;
-    if (stack.count === 0) stack.kind = AIR;
+  function misspell(reason) {
+    gabens.spawnAhead(player, camera, random);
+    magic.flash = 1;
+    magic.say(reason === 'cahaya' ? 'CAHAYA TIDAK CUKUP' : 'EJAAN SALAH');
+    magic.cancel();
+  }
+
+  /**
+   * Close the phrase with a click. An empty phrase does nothing on a dig and plain-builds on a place;
+   * a phrase outside the grammar, or one the battery cannot pay for, births a GABEN.
+   */
+  function cast(action, hit) {
+    if (magic.dead) return;
+    const spell = magic.resolve(action);
+
+    if (spell.type === 'none') {
+      if (action === 'place') place(hit);
+      return;
+    }
+    if (spell.type === 'invalid') {
+      misspell(spell.reason);
+      return;
+    }
+
+    magic.spend(spell.cost);
+    magic.cancel();
+
+    if (spell.id !== 'jadi-place' && spell.id !== 'sulap-place') clearGabens();
+
+    switch (spell.id) {
+      case 'balik':
+        dig(hit);
+        break;
+      case 'kukuh-balik':
+        digCube(hit, true);
+        break;
+      case 'jadi-balik':
+        if (hit && world.get(hit.x, hit.y, hit.z) !== AIR) {
+          world.set(hit.x, hit.y, hit.z, STONE);
+          burst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, RUNE_COLOR.JADI, 10);
+        }
+        break;
+      case 'sulap-balik': {
+        let origin = { x: camera.x, y: camera.y, z: camera.z };
+        let remaining = PLAYER.reach;
+        for (let i = 0; i < 3; i += 1) {
+          const next = raycastVoxel(world, origin, camera.forward, remaining);
+          if (!next) break;
+          digCube(next, false);
+          const advance = next.distance + 0.05;
+          origin = {
+            x: origin.x + camera.forward.x * advance,
+            y: origin.y + camera.forward.y * advance,
+            z: origin.z + camera.forward.z * advance,
+          };
+          remaining -= advance;
+          if (remaining <= 0.5) break;
+        }
+        break;
+      }
+      case 'jadi-place':
+        placeLine(hit, 1, true);
+        break;
+      case 'sulap-place':
+        placeLine(hit, 3, false);
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Standing on a mantle ring: within its radius and near its ground level. */
+  function onMantle() {
+    for (const mantle of mantles) {
+      const dx = player.body.x - mantle.x;
+      const dz = player.body.z - mantle.z;
+      if (dx * dx + dz * dz <= MANTLE.radius * MANTLE.radius
+        && Math.abs(player.body.y - mantle.y) <= MANTLE.height) return true;
+    }
+    return false;
   }
 
   function reset() {
@@ -95,39 +279,79 @@ export function createGame(random) {
     run.target = null;
     run.digTimer = 0;
     run.placeTimer = 0;
+    magic.reset();
+    gabens.clear();
+    particles.length = 0;
     aim();
+  }
+
+  function dieFall() {
+    player.spawn(spawn.x, spawn.y, spawn.z);
+    camera.yaw = 0;
+    camera.pitch = 0;
+    player.syncCamera(camera);
+    magic.die();
+    run.digTimer = 0;
+    run.placeTimer = 0;
   }
 
   function step(dt, input) {
     run.time += dt;
 
-    if (input.slot >= 0 && input.slot < POCKET.size) run.selected = input.slot;
+    if (!magic.dead) {
+      if (input.slot >= 0 && input.slot < POCKET.size) run.selected = input.slot;
 
-    player.update(dt, input.move.x, input.move.z, input.jump);
-    if (player.body.y < -8) {
-      player.spawn(spawn.x, spawn.y, spawn.z);
-      camera.yaw = 0;
-      camera.pitch = 0;
+      player.update(dt, input.move.x, input.move.z, input.jump);
+      if (player.body.y < -8) dieFall();
+      player.syncCamera(camera);
+
+      if (input.cancel) magic.cancel();
+      for (const rune of input.runes) magic.addRune(rune);
+
+      magic.update(dt, onMantle());
+
+      const hit = aim();
+
+      run.digTimer = Math.max(0, run.digTimer - dt);
+      run.placeTimer = Math.max(0, run.placeTimer - dt);
+      if (input.dig && run.digTimer === 0) {
+        cast('dig', hit);
+        run.digTimer = DIG_INTERVAL;
+      }
+      if (!input.dig) run.digTimer = 0;
+
+      if (input.place && run.placeTimer === 0) {
+        cast('place', hit);
+        run.placeTimer = PLACE_INTERVAL;
+      }
+      if (!input.place) run.placeTimer = 0;
+    } else {
+      // Dark: the body and the phrase are frozen, only the wait for light moves.
+      player.syncCamera(camera);
+      magic.update(dt, false);
+      run.digTimer = 0;
+      run.placeTimer = 0;
     }
-    player.syncCamera(camera);
 
-    const hit = aim();
-
-    run.digTimer = Math.max(0, run.digTimer - dt);
-    run.placeTimer = Math.max(0, run.placeTimer - dt);
-    if (input.dig && hit && run.digTimer === 0) {
-      dig(hit);
-      run.digTimer = DIG_INTERVAL;
-    }
-    if (!input.dig) run.digTimer = 0;
-
-    if (input.place && hit && run.placeTimer === 0) {
-      place(hit);
-      run.placeTimer = PLACE_INTERVAL;
-    }
-    if (!input.place) run.placeTimer = 0;
+    gabens.update(dt, player, magic);
+    updateParticles(dt);
   }
 
   reset();
-  return { run, world, player, camera, spawn: built.spawn, baseY: built.baseY, cabin: built.cabin, reset, step, aim };
+  return {
+    run,
+    world,
+    player,
+    camera,
+    magic,
+    gabens,
+    particles,
+    mantles,
+    spawn: built.spawn,
+    baseY: built.baseY,
+    cabin: built.cabin,
+    reset,
+    step,
+    aim,
+  };
 }

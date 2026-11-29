@@ -1,6 +1,8 @@
 // Mouse and keyboard for a first-person game. Clicking the canvas captures the pointer; while it is
 // captured the mouse turns the view, WASD walks relative to where the camera looks, space jumps,
-// the left button digs, the right button places and 1 to 5 pick a pocket stack.
+// the left button casts a dig spell, the right button casts a build spell and 1 to 5 pick a stack.
+// Q, Shift+W, E and R press the four runes into the open phrase; Escape cancels the phrase. W stays
+// walk-forward, so KUKUH needs Shift to be read as a rune rather than a step.
 import { POCKET } from './config.js';
 
 export function createInput(canvas) {
@@ -9,6 +11,8 @@ export function createInput(canvas) {
   let lookX = 0;
   let lookY = 0;
   let slot = -1;
+  let runes = [];
+  let cancelSpell = false;
 
   function locked() {
     return document.pointerLockElement === canvas;
@@ -25,6 +29,8 @@ export function createInput(canvas) {
     if (!locked()) {
       buttons.left = false;
       buttons.right = false;
+      runes = [];
+      cancelSpell = true;
     }
   });
 
@@ -58,6 +64,15 @@ export function createInput(canvas) {
       const index = Number(digit[1]) - 1;
       if (index < POCKET.size) slot = index;
     }
+
+    if (event.code === 'Escape') cancelSpell = true;
+    if (locked() && !event.repeat) {
+      if (event.code === 'KeyQ') runes.push('BALIK');
+      else if (event.code === 'KeyW' && event.shiftKey) runes.push('KUKUH');
+      else if (event.code === 'KeyE') runes.push('SULAP');
+      else if (event.code === 'KeyR') runes.push('JADI');
+    }
+
     if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
   });
 
@@ -76,6 +91,18 @@ export function createInput(canvas) {
     takeSlot() {
       const taken = slot;
       slot = -1;
+      return taken;
+    },
+    /** Rune names pressed since last call, in press order. */
+    takeRunes() {
+      const taken = runes;
+      runes = [];
+      return taken;
+    },
+    /** Whether the phrase was cancelled (Escape or losing the pointer) since last call. */
+    takeCancel() {
+      const taken = cancelSpell;
+      cancelSpell = false;
       return taken;
     },
     /** A normalised walk direction in world space for the current yaw. */

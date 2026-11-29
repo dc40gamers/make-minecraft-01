@@ -49,6 +49,8 @@ function runGame() {
     const locked = input.locked();
     if (locked) {
       const slot = input.takeSlot();
+      const runes = input.takeRunes();
+      const cancel = input.takeCancel();
       accumulator += dt;
       let stepCount = 0;
       while (accumulator >= STEP && stepCount < 5) {
@@ -58,11 +60,15 @@ function runGame() {
           dig: input.dig(),
           place: input.place(),
           slot: stepCount === 0 ? slot : -1,
+          runes: stepCount === 0 ? runes : [],
+          cancel: stepCount === 0 ? cancel : false,
         });
         accumulator -= STEP;
         stepCount += 1;
       }
     } else {
+      input.takeRunes();
+      input.takeCancel();
       accumulator = 0;
     }
 
