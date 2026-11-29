@@ -44,6 +44,15 @@ export function createWorld(width, height, fill = AIR) {
     return height;
   }
 
+  /** A copy of the grid, so a run can be restarted from the same untouched mine. */
+  function snapshot() {
+    return cells.slice();
+  }
+
+  function restore(saved) {
+    cells.set(saved);
+  }
+
   /**
    * The load a roof cell at (x, y) can bear. Only solid cells are roof; the deeper tier it sits in,
    * the less it holds, which is what makes the lower galleries the dangerous ones.
@@ -65,5 +74,5 @@ export function createWorld(width, height, fill = AIR) {
     return Math.min(gaps, ROOF.maxGaps) * ROOF.stressPerGap;
   }
 
-  return { width, height, get, set, solid, topAt, roofStrengthAt, stressAt };
+  return { width, height, get, set, solid, topAt, snapshot, restore, roofStrengthAt, stressAt };
 }

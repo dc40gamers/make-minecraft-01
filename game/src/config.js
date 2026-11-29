@@ -3,12 +3,15 @@
 
 export const STEP = 1 / 60;
 export const VIEW = { width: 960, height: 540 };
+export const TILE = 24; // screen pixels per world cell; the camera works in these units
+
 export const BEST_KEY = 'veinlight.best';
 
 export const AIR = 0;
 export const STONE = 1;
 export const DIRT = 2;
 export const LAVA = 3;
+export const GEM = 4;
 
 export const PLAYER = {
   width: 0.8,
