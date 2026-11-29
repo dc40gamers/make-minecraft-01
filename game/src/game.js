@@ -2,7 +2,7 @@
 // moves the player, syncs the camera, aims the raycast, reads queued runes into the open phrase and
 // turns held mouse buttons into spells. Plain right click still builds from the pocket; every dig and
 // every magical build is a composed phrase, paid for in CAHAYA, and digs pay out ESENSI.
-import { AIR, GABEN, MAGIC, MANTLE, PARTICLE, PLAYER, POCKET, RUNE_COLOR, STARTER, STONE } from './config.js';
+import { AIR, GABEN, MAGIC, MANTLE, MARK, PARTICLE, PLAYER, POCKET, RUNE_COLOR, STARTER, STONE } from './config.js';
 import { createCamera } from './camera.js';
 import { createGabens } from './gaben.js';
 import { createMagic } from './magic.js';
@@ -22,6 +22,7 @@ export function createGame(random) {
   const magic = createMagic();
   const gabens = createGabens();
   const particles = [];
+  const marks = []; // rune seals left glowing on the faces a spell touched
   const mantles = built.mantles;
 
   const run = {
@@ -90,6 +91,32 @@ export function createGame(random) {
   }
 
   /**
+   * A seal on the face a spell just worked on. The ring floats a hair off the block so it never
+   * z-fights, and owns no world cell, so it cannot be dug and vanishes on its own.
+   */
+  function seal(x, y, z, nx, ny, nz, color) {
+    if (marks.length >= MARK.max) marks.shift();
+    marks.push({
+      x: x + 0.5 + nx * 0.52,
+      y: y + 0.5 + ny * 0.52,
+      z: z + 0.5 + nz * 0.52,
+      nx,
+      ny,
+      nz,
+      color,
+      life: MARK.life,
+      max: MARK.life,
+    });
+  }
+
+  function updateMarks(dt) {
+    for (let i = marks.length - 1; i >= 0; i -= 1) {
+      marks[i].life -= dt;
+      if (marks[i].life <= 0) marks.splice(i, 1);
+    }
+  }
+
+  /**
    * A normal dig can shake the ceiling loose: the rock above drops into the hole. KUKUH suppresses
    * this, which is the whole point of the sturdy phrase.
    */
@@ -117,6 +144,7 @@ export function createGame(random) {
     pocket(kind);
     magic.gainEssence(RARE.has(kind) ? MAGIC.essencePerRare : MAGIC.essencePerCube);
     burst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, RUNE_COLOR.BALIK);
+    seal(hit.x, hit.y, hit.z, hit.nx, hit.ny, hit.nz, RUNE_COLOR.BALIK);
     if (!sturdy) collapseCeiling(hit.x, hit.y, hit.z);
     return true;
   }
@@ -142,6 +170,8 @@ export function createGame(random) {
         if (stack.count === 0) stack.kind = AIR;
       }
       burst(x + 0.5, y + 0.5, z + 0.5, RUNE_COLOR.JADI, 4);
+      // The new cube's face toward the caster is the far side of the hit face's normal.
+      seal(x, y, z, -hit.nx, -hit.ny, -hit.nz, RUNE_COLOR.JADI);
       placed = true;
 
       x += hit.nx;
@@ -222,6 +252,7 @@ export function createGame(random) {
         if (hit && world.get(hit.x, hit.y, hit.z) !== AIR) {
           world.set(hit.x, hit.y, hit.z, STONE);
           burst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, RUNE_COLOR.JADI, 10);
+          seal(hit.x, hit.y, hit.z, hit.nx, hit.ny, hit.nz, RUNE_COLOR.JADI);
         }
         break;
       case 'sulap-balik': {
@@ -282,6 +313,7 @@ export function createGame(random) {
     magic.reset();
     gabens.clear();
     particles.length = 0;
+    marks.length = 0;
     aim();
   }
 
@@ -335,6 +367,7 @@ export function createGame(random) {
 
     gabens.update(dt, player, magic);
     updateParticles(dt);
+    updateMarks(dt);
   }
 
   reset();
@@ -346,6 +379,7 @@ export function createGame(random) {
     magic,
     gabens,
     particles,
+    marks,
     mantles,
     spawn: built.spawn,
     baseY: built.baseY,

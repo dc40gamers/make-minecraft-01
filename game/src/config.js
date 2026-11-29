@@ -121,17 +121,30 @@ export const MAGIC = {
   reviveAt: 8,
 };
 
-// GABEN: a small dark cube born from a misspoken phrase. It drifts to the player and eats 4 light a
-// second while it is touching; BALIK aimed at it pops it.
+// GABEN: a small dark cube born from a misspoken phrase. It is born three to four blocks out and a
+// little to the side, so it reads as a creature rather than a smudge on the lens, then climbs out of
+// the floor over `riseTime`. It drifts to the player and eats 4 light a second while touching;
+// BALIK aimed at it pops it.
 export const GABEN = {
   speed: 1.5,
   drain: 4,
   touch: 0.85,
-  spawnAhead: 1.8,
-  spawnRise: 1.2,
+  spawnAheadMin: 3,
+  spawnAheadMax: 4,
+  spawnSide: 1.1,
+  spawnHeight: 1.15,
+  riseTime: 0.6,
   killRadius: 0.9,
   max: 10,
-  size: 0.42,
+  size: 0.45,
+};
+
+// A rune seal: when a phrase lands, the touched cube wears a glowing ring on its face for a moment.
+export const MARK = {
+  life: 0.65,
+  radius: 0.62,
+  width: 2.6,
+  max: 48,
 };
 
 // MANTEL rings: standing in one refills light 6 a second while it eats 1 essence a second.

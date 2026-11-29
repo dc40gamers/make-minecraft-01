@@ -8,12 +8,16 @@ const TAU = Math.PI * 2;
 export function createGabens() {
   const list = [];
 
-  function spawn(x, y, z, random = Math.random) {
+  /** Birth at a floor point; `baseY` is where it finishes climbing out, over GABEN.riseTime. */
+  function spawn(x, floorY, z, random = Math.random) {
     if (list.length >= GABEN.max) return null;
     const gaben = {
       x,
-      y,
+      y: floorY,
       z,
+      floorY,
+      baseY: floorY + GABEN.spawnHeight,
+      rise: GABEN.riseTime,
       phase: random() * TAU,
       drift: 0,
     };
@@ -21,15 +25,21 @@ export function createGabens() {
     return gaben;
   }
 
-  /** A misspoken spell births one just in front of the wizard's eyes, where the click landed. */
+  /**
+   * A misspoken spell births one three to four blocks out and a little to the side: far enough that
+   * the whole cube is in frame, off the centre line so it is not hidden behind the crosshair, and
+   * on the floor so it can climb up out of the ground instead of appearing against the lens.
+   */
   function spawnAhead(player, camera, random = Math.random) {
-    const x = camera.x + camera.forward.x * GABEN.spawnAhead;
-    const z = camera.z + camera.forward.z * GABEN.spawnAhead;
-    const y = player.body.y + GABEN.spawnRise;
-    return spawn(x, y, z, random);
+    const forward = camera.forward;
+    const distance = GABEN.spawnAheadMin + random() * (GABEN.spawnAheadMax - GABEN.spawnAheadMin);
+    const side = (random() * 2 - 1) * GABEN.spawnSide;
+    const x = camera.x + forward.x * distance - forward.z * side;
+    const z = camera.z + forward.z * distance + forward.x * side;
+    return spawn(x, player.body.y + 0.05, z, random);
   }
 
-  /** Hover toward the body and drain light while touching. Frozen when the wizard is already dark. */
+  /** Climb out of the floor first, then hover toward the body; drain light while touching. */
   function update(dt, player, magic) {
     const tx = player.body.x;
     const ty = player.body.y + 1.05;
@@ -37,6 +47,16 @@ export function createGabens() {
 
     for (const g of list) {
       g.phase += dt * 2.2;
+
+      // The slow rise is the birth animation: no steering until the cube is fully out.
+      if (g.rise > 0) {
+        g.rise = Math.max(0, g.rise - dt);
+        const t = 1 - g.rise / GABEN.riseTime;
+        const ease = t * (2 - t); // ease out, so it settles rather than snapping up
+        g.y = g.floorY + (g.baseY - g.floorY) * ease;
+        continue;
+      }
+
       const dx = tx - g.x;
       const dy = ty - g.y;
       const dz = tz - g.z;

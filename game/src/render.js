@@ -17,6 +17,7 @@ import {
   LEAVES,
   MAGIC,
   MANTLE,
+  MARK,
   PARTICLE,
   PLANK,
   RENDER,
@@ -804,42 +805,119 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
-  /** A GABEN: a small dark cube with a violet halo, bobbing in the air as it closes in. */
+  /** A GABEN: a small dark-violet cube with a violet halo and two bright eyes, closing in. */
   function drawGabens(game) {
     const camera = game.camera;
     ctx.save();
     for (const gaben of game.gabens.list) {
-      const bob = Math.sin(gaben.phase) * 0.09;
+      const bob = Math.sin(gaben.phase) * 0.07;
       const v = camera.toCamera(gaben.x, gaben.y + bob, gaben.z);
       if (v.z < NEAR) continue;
       const px = VIEW.width / 2 + (v.x * camera.focal) / v.z;
       const py = VIEW.height / 2 - (v.y * camera.focal) / v.z;
-      const size = Math.max(5, (camera.focal * GABEN.size) / v.z);
+      // GABEN.size is in blocks, so the creature keeps its size on screen at any distance.
+      const size = Math.max(6, (camera.focal * GABEN.size) / v.z);
       const half = size / 2;
 
+      // Violet halo first, in additive light so it glows against the dark cube.
       ctx.globalCompositeOperation = 'lighter';
-      const glow = ctx.createRadialGradient(px, py, size * 0.2, px, py, size * 1.7);
-      glow.addColorStop(0, 'rgba(150, 110, 255, 0.5)');
-      glow.addColorStop(1, 'rgba(90, 50, 180, 0)');
-      ctx.globalAlpha = 0.85;
+      const glow = ctx.createRadialGradient(px, py, size * 0.15, px, py, size * 1.85);
+      glow.addColorStop(0, 'rgba(150, 110, 255, 0.55)');
+      glow.addColorStop(0.55, 'rgba(110, 70, 210, 0.24)');
+      glow.addColorStop(1, 'rgba(80, 40, 170, 0)');
+      ctx.globalAlpha = 0.9;
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(px, py, size * 1.7, 0, Math.PI * 2);
+      ctx.arc(px, py, size * 1.85, 0, Math.PI * 2);
       ctx.fill();
 
+      // The body: a dark violet cube, lighter on top so its shape does not read as a flat hole.
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
-      ctx.fillStyle = '#141020';
+      const body = ctx.createLinearGradient(px - half, py - half, px + half, py + half);
+      body.addColorStop(0, '#2b2145');
+      body.addColorStop(0.55, '#191129');
+      body.addColorStop(1, '#0c0814');
+      ctx.fillStyle = body;
       ctx.fillRect(px - half, py - half, size, size);
-      ctx.fillStyle = '#2a2340';
-      ctx.fillRect(px - half, py - half, size, size * 0.3);
-      ctx.strokeStyle = 'rgba(160, 130, 255, 0.85)';
-      ctx.lineWidth = Math.max(1, size * 0.07);
+
+      // A bright violet rim plus a soft outside bleed, so the silhouette always reads.
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'rgba(150, 110, 255, 0.28)';
+      ctx.lineWidth = Math.max(2, size * 0.2);
       ctx.strokeRect(px - half, py - half, size, size);
-      ctx.fillStyle = 'rgba(205, 188, 255, 0.9)';
-      const eye = Math.max(1, size * 0.08);
-      ctx.fillRect(px - size * 0.18, py - size * 0.02, eye, eye);
-      ctx.fillRect(px + size * 0.1, py - size * 0.02, eye, eye);
+      ctx.strokeStyle = 'rgba(196, 168, 255, 0.95)';
+      ctx.lineWidth = Math.max(1, size * 0.055);
+      ctx.strokeRect(px - half, py - half, size, size);
+
+      // Two small, bright eyes: the one cue that says this is alive and looking at you.
+      const eye = Math.max(1.5, size * 0.13);
+      for (const side of [-1, 1]) {
+        const ex = px + side * size * 0.17 - eye / 2;
+        const ey = py - size * 0.06;
+        const eyeGlow = ctx.createRadialGradient(ex + eye / 2, ey + eye / 2, 0, ex + eye / 2, ey + eye / 2, eye * 1.7);
+        eyeGlow.addColorStop(0, 'rgba(235, 225, 255, 0.85)');
+        eyeGlow.addColorStop(1, 'rgba(190, 160, 255, 0)');
+        ctx.fillStyle = eyeGlow;
+        ctx.beginPath();
+        ctx.arc(ex + eye / 2, ey + eye / 2, eye * 1.7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f4efff';
+        ctx.fillRect(ex, ey, eye, eye);
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Two tangents for a face normal, so a seal can be laid flat on that face. */
+  function faceBasis(n) {
+    if (Math.abs(n[1]) > 0.5) return [[1, 0, 0], [0, 0, 1]];
+    if (Math.abs(n[0]) > 0.5) return [[0, 0, 1], [0, 1, 0]];
+    return [[1, 0, 0], [0, 1, 0]];
+  }
+
+  /** Rune seals: a glowing ring spreading on the face the spell touched, then fading away. */
+  function drawMarks(game) {
+    if (!game.marks || game.marks.length === 0) return;
+    const camera = game.camera;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const mark of game.marks) {
+      const t = 1 - mark.life / mark.max; // 0 at birth, 1 at death
+      const radius = MARK.radius * (0.35 + 0.85 * t);
+      const alpha = (1 - t) * 0.95;
+      const basis = faceBasis([mark.nx, mark.ny, mark.nz]);
+      const [u, w] = basis;
+      const segments = 28;
+
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = mark.color;
+      ctx.lineWidth = Math.max(1.2, MARK.width * (1 - 0.4 * t));
+      ctx.beginPath();
+      let drawing = false;
+      for (let i = 0; i <= segments; i += 1) {
+        const angle = (i / segments) * Math.PI * 2;
+        const cos = Math.cos(angle) * radius;
+        const sin = Math.sin(angle) * radius;
+        const v = camera.toCamera(
+          mark.x + u[0] * cos + w[0] * sin,
+          mark.y + u[1] * cos + w[1] * sin,
+          mark.z + u[2] * cos + w[2] * sin,
+        );
+        if (v.z < NEAR) {
+          drawing = false;
+          continue;
+        }
+        const sx = VIEW.width / 2 + (v.x * camera.focal) / v.z;
+        const sy = VIEW.height / 2 - (v.y * camera.focal) / v.z;
+        if (!drawing) {
+          ctx.moveTo(sx, sy);
+          drawing = true;
+        } else {
+          ctx.lineTo(sx, sy);
+        }
+      }
+      ctx.stroke();
     }
     ctx.restore();
   }
@@ -946,13 +1024,28 @@ export function createRenderer(canvas) {
     );
   }
 
-  /** CAHAYA 0: black screen, no HUD, only the wait for the battery to creep back. */
+  /** CAHAYA 0: the view is completely black, no HUD and no aim, only a clear wait message. */
   function drawBlackout(game) {
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-    ctx.globalAlpha = 0.07 + 0.03 * Math.sin(game.run.time * 1.4);
-    label('MENUNGGU CAHAYA', VIEW.width / 2, VIEW.height / 2, 14, '#7f9bb8');
+
+    const pulse = 0.62 + 0.12 * Math.sin(game.run.time * 1.6);
+    ctx.globalAlpha = pulse;
+    label('GELAP TOTAL', VIEW.width / 2, VIEW.height / 2 - 18, 28, '#8fb4d6');
+    label('CAHAYA HABIS', VIEW.width / 2, VIEW.height / 2 + 16, 13, '#6f8fae');
+    ctx.globalAlpha = pulse * 0.75;
+    label('diam dan tunggu cahaya kembali', VIEW.width / 2, VIEW.height / 2 + 42, 12, '#5c7896');
     ctx.globalAlpha = 1;
+
+    // A thin meter of what is creeping back, so the wait has a visible end.
+    const width = 180;
+    const ratio = Math.max(0, Math.min(1, game.magic.light / MAGIC.reviveAt));
+    if (ratio > 0) {
+      ctx.fillStyle = 'rgba(120, 160, 200, 0.9)';
+      ctx.fillRect(VIEW.width / 2 - width / 2, VIEW.height / 2 + 66, width * ratio, 2);
+      ctx.strokeStyle = 'rgba(120, 160, 200, 0.28)';
+      ctx.strokeRect(VIEW.width / 2 - width / 2, VIEW.height / 2 + 66, width, 2);
+    }
   }
 
   function drawHotbar(game) {
@@ -1015,6 +1108,7 @@ export function createRenderer(canvas) {
     for (const record of faces) drawFace(record, camera);
 
     drawMantles(game);
+    drawMarks(game);
     drawGabens(game);
     drawParticles(game);
 
