@@ -18,19 +18,12 @@ const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() 
 
 const canvas = document.getElementById('game');
 const game = createGame(createRandom(seed));
+window.__game = game; // handle for the browser checks, the game itself never reads it
 const renderer = createRenderer(canvas);
 
 function runShot(name) {
   stageShot(name, game);
-  const showHud = name !== 'start';
-  let painted = 0;
-  function paint() {
-    renderer.draw(game, showHud);
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
-  }
-  requestAnimationFrame(paint);
+  window.__shotScene = name;
 }
 
 function runGame() {
@@ -72,11 +65,15 @@ function runGame() {
       accumulator = 0;
     }
 
-    renderer.draw(game, locked);
+    // A staged scene still renders the HUD unless it is the title card, and it keeps stepping so the
+    // page stays playable: a screenshot URL used to paint twice and freeze, which killed every key.
+    const showHud = window.__shotScene !== 'start';
+    renderer.draw(game, locked || showHud);
+    if (window.__shotScene) window.__shotReady = true;
   }
 
   requestAnimationFrame(frame);
 }
 
 if (shot) runShot(shot);
-else runGame();
+runGame();
