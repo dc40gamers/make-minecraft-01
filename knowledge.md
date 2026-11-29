@@ -17,7 +17,7 @@ those rules govern this repo.
   - `config.js` — every tuning number: block ids and names, world size, player box, pocket, camera, render fog.
   - `camera.js` — yaw/pitch, 89 degree pitch clamp, perspective basis and point projection.
   - `raycast.js` — DDA voxel walk from the eye: hit block, face normal, distance, 5 block reach.
-  - `world.js` — `Uint8Array` 3D grid plus generation: grass hills, caves, entrance tunnel, cabin, trees.
+  - `world.js` — `Uint8Array` 3D grid plus generation: grass hills, caves, entrance tunnel, cafe, trees.
   - `player.js` — 1.8 tall body box, gravity, per-axis AABB collision, camera at 1.62 eye height.
   - `game.js` — rules: dig, place against the hit face, pocket filing, hotbar selection.
   - `render.js` — 3D canvas painter: visible faces only, sorted far to near, 16x16 textured tiles with

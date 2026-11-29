@@ -30,6 +30,9 @@ function runGame() {
   const input = createInput(canvas);
   let accumulator = 0;
   let last = performance.now();
+  // Runes are read per frame but only the first fixed step of a frame applies them. Keep them here
+  // when that frame runs no step at all, so a high-refresh display cannot swallow a press.
+  let pendingRunes = [];
 
   function frame(now) {
     requestAnimationFrame(frame);
@@ -42,7 +45,7 @@ function runGame() {
     const locked = input.locked();
     if (locked) {
       const slot = input.takeSlot();
-      const runes = input.takeRunes();
+      pendingRunes.push(...input.takeRunes());
       const cancel = input.takeCancel();
       accumulator += dt;
       let stepCount = 0;
@@ -53,15 +56,17 @@ function runGame() {
           dig: input.dig(),
           place: input.place(),
           slot: stepCount === 0 ? slot : -1,
-          runes: stepCount === 0 ? runes : [],
+          runes: stepCount === 0 ? pendingRunes : [],
           cancel: stepCount === 0 ? cancel : false,
         });
+        if (stepCount === 0) pendingRunes = [];
         accumulator -= STEP;
         stepCount += 1;
       }
     } else {
       input.takeRunes();
       input.takeCancel();
+      pendingRunes = [];
       accumulator = 0;
     }
 

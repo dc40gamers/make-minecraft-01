@@ -1,6 +1,6 @@
 // The 3D voxel world and its generation. Cells live in one flat Uint8Array indexed by (x, y, z),
 // y pointing up. Opaque() knows that air, glass and a flower pot let the face behind them show, and
-// the buildWorld() pass below lays out rolling grass hills, caves, a timber cabin and a few trees.
+// the buildWorld() pass below lays out rolling grass hills, caves, a small timber cafe and a few trees.
 import {
   AIR,
   DIRT,
@@ -18,15 +18,16 @@ import {
   WORLD,
 } from './config.js';
 
-// The lawn around the cabin is levelled so the building stands on flat ground; the tree line sits
+// The lawn around the cafe is levelled so the building stands on flat ground; the tree line sits
 // outside it and the cave mouth is cut well away from both.
 const PLOT = { x0: 38, x1: 58, z0: 40, z1: 64 };
-const HUT = { x0: 42, x1: 54, z0: 42, z1: 52 };
+const CAFE = { x0: 42, x1: 54, z0: 42, z1: 52 };
 const SPAWN = { x: 48.5, z: 58.5 };
 const TREE_SPOTS = [
   [32, 54], [62, 50], [60, 68], [34, 70], [68, 36], [28, 42], [64, 28], [30, 62], [72, 58],
 ];
-const POT_SPOTS = [[45, 55], [51, 55], [41, 60], [55, 60]];
+// Two pots flank the cafe door; the other two dress the lawn by the spawn.
+const POT_SPOTS = [[45, 53], [51, 53], [41, 60], [55, 60]];
 
 export function createWorld(width, height, depth) {
   const cells = new Uint8Array(width * height * depth);
@@ -198,7 +199,7 @@ function layTerrain(world, seed) {
   return heights;
 }
 
-/** Level the lawn under and around the cabin: fresh grass on top, packed soil and rock below. */
+/** Level the lawn under and around the cafe: fresh grass on top, packed soil and rock below. */
 function levelPlot(world, baseY) {
   for (let z = PLOT.z0; z <= PLOT.z1; z += 1) {
     for (let x = PLOT.x0; x <= PLOT.x1; x += 1) {
@@ -209,9 +210,13 @@ function levelPlot(world, baseY) {
   }
 }
 
-/** Plank walls on a wood frame, glass windows, a plank roof and a wool awning over the door. */
-function buildCabin(world, baseY) {
-  const { x0, x1, z0, z1 } = HUT;
+/**
+ * A small cafe on a wood frame: plank walls, two glass windows either side of the door, a striped
+ * wool awning, a wooden pergola with a hanging lantern, benches and flower pots. Every piece rests
+ * on the ground or on the building, and the door opening stays clear so the player can walk through.
+ */
+function buildCafe(world, baseY) {
+  const { x0, x1, z0, z1 } = CAFE;
   const wallBase = baseY + 1;
   const wallTop = baseY + 3;
 
@@ -232,37 +237,65 @@ function buildCabin(world, baseY) {
     }
   }
 
-  // Windows on all four walls, one row above the floor.
-  for (const x of [44, 52]) {
-    world.set(x, baseY + 2, z0, GLASS);
-    world.set(x, baseY + 2, z1, GLASS);
-  }
+  // Two windows either side of the door on the front wall, plus one on each side wall.
+  for (const x of [43, 44, 52, 53]) world.set(x, baseY + 2, z1, GLASS);
+  for (const x of [44, 52]) world.set(x, baseY + 2, z0, GLASS);
   for (const z of [46, 49]) {
     world.set(x0, baseY + 2, z, GLASS);
     world.set(x1, baseY + 2, z, GLASS);
   }
 
-  // A two-block doorway in the south wall, centred on the gravel path.
+  // A two-block doorway in the south wall, centred on the gravel path, with a wood frame and lintel.
   world.set(48, baseY + 1, z1, AIR);
   world.set(48, baseY + 2, z1, AIR);
+  for (let y = wallBase; y <= wallTop; y += 1) {
+    world.set(47, y, z1, WOOD);
+    world.set(49, y, z1, WOOD);
+  }
+  world.set(48, wallTop, z1, WOOD);
 
-  // Roof with one block of overhang all round, wood trim at the eaves.
-  for (let z = z0 - 1; z <= z1 + 1; z += 1) {
+  // Roof with one block of overhang at the sides and back; the front stays clear so the striped
+  // awning is not hidden under the eaves.
+  for (let z = z0 - 1; z <= z1; z += 1) {
     for (let x = x0 - 1; x <= x1 + 1; x += 1) {
-      const edge = x === x0 - 1 || x === x1 + 1 || z === z0 - 1 || z === z1 + 1;
+      const edge = x === x0 - 1 || x === x1 + 1 || z === z0 - 1 || z === z1;
       world.set(x, wallTop + 1, z, edge ? WOOD : PLANK);
     }
   }
 
-  // White wool awning with black wool ends, one course below the eaves over the door.
-  for (let x = 46; x <= 50; x += 1) world.set(x, wallTop, z1 + 1, WOOL_WHITE);
-  world.set(46, wallTop, z1 + 1, WOOL_BLACK);
-  world.set(50, wallTop, z1 + 1, WOOL_BLACK);
+  // A striped wool awning over the door and both windows, one course below the eaves.
+  for (let x = x0 + 1; x <= x1 - 1; x += 1) {
+    world.set(x, wallTop, z1 + 1, (x - x0) % 2 === 0 ? WOOL_BLACK : WOOL_WHITE);
+  }
+
+  // Wooden pergola on two posts. The beam and rafters sit on the post tops, and the lantern hangs
+  // from the rafter, so nothing floats.
+  for (const x of [45, 51]) {
+    for (let y = wallBase; y <= wallTop; y += 1) world.set(x, y, z1 + 2, WOOD);
+  }
+  for (let x = 45; x <= 51; x += 1) world.set(x, wallTop + 1, z1 + 2, WOOD);
+  for (let x = 46; x <= 50; x += 1) world.set(x, wallTop + 1, z1 + 3, WOOD);
+  world.set(48, wallTop + 1, z1 + 3, WOOL_BLACK);
+  world.set(48, wallTop, z1 + 3, GLASS);
+
+  // Leafy planters under the awning and on the pergola posts.
+  world.set(44, baseY + 2, z1 + 1, LEAVES);
+  world.set(52, baseY + 2, z1 + 1, LEAVES);
+  world.set(45, wallTop, z1 + 3, LEAVES);
+  world.set(51, wallTop, z1 + 3, LEAVES);
+
+  // Two wooden benches face the path from across the lawn: a plank seat with a wood back in front
+  // of it, so the seat reads from the spawn side and no part of the bench floats.
+  for (const x of [43, 44, 45, 51, 52, 53]) {
+    world.set(x, baseY + 1, z1 + 4, WOOD);
+    world.set(x, baseY + 2, z1 + 4, WOOD);
+    world.set(x, baseY + 1, z1 + 5, PLANK);
+  }
 }
 
 /** A gravelled path from the doorway to the spawn, and flower pots along the edge of the lawn. */
 function buildYard(world, baseY) {
-  for (let z = HUT.z1 + 1; z <= 58; z += 1) {
+  for (let z = CAFE.z1 + 1; z <= 58; z += 1) {
     for (let x = 47; x <= 49; x += 1) world.set(x, baseY, z, GRAVEL);
   }
   world.set(48, baseY, 59, GRAVEL);
@@ -300,7 +333,7 @@ function scatterMantles(world) {
   return mantles;
 }
 
-/** Build the whole world and report where the player wakes up and where the cabin stands. */
+/** Build the whole world and report where the player wakes up and where the cafe stands. */
 export function buildWorld(random) {
   const seed = Math.floor(random() * 0xffffffff);
   const { width, height, depth } = WORLD;
@@ -310,7 +343,7 @@ export function buildWorld(random) {
 
   const baseY = heights[Math.floor(SPAWN.z) * width + Math.floor(SPAWN.x)];
   levelPlot(world, baseY);
-  buildCabin(world, baseY);
+  buildCafe(world, baseY);
   buildYard(world, baseY);
   for (const [x, z] of TREE_SPOTS) plantTree(world, x, z, random);
 
@@ -318,7 +351,7 @@ export function buildWorld(random) {
     world,
     spawn: { x: SPAWN.x, y: baseY + 1, z: SPAWN.z },
     baseY,
-    cabin: { x: (HUT.x0 + HUT.x1 + 1) / 2, z: (HUT.z0 + HUT.z1 + 1) / 2 },
+    cafe: { x: (CAFE.x0 + CAFE.x1 + 1) / 2, z: (CAFE.z0 + CAFE.z1 + 1) / 2 },
     mantles: scatterMantles(world),
   };
 }

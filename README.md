@@ -5,7 +5,7 @@
 [![make.fun reward](https://make.fun/badge/make-minecraft-01/dc40gamers/make-minecraft-01/reward.svg)](https://make.fun/bounty/make-minecraft-01)
 
 **VEINLIGHT** is a first-person voxel sandbox that runs entirely in a desktop browser. You wake on a
-grass lawn beside a timber cabin, with rolling hills, trees, a cave mouth and a deep rock layer under
+grass lawn beside a small timber cafe, with rolling hills, trees, a cave mouth and a deep rock layer under
 all of it. Dig any block into your five-slot pocket, then build with what you carry: planks and logs,
 glass, white and black wool, leaves and flower pots. No framework, no build step, no external assets.
 

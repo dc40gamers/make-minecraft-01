@@ -12,6 +12,9 @@ import { buildWorld } from './world.js';
 
 const DIG_INTERVAL = 0.22; // holding the button repeats at this pace
 const PLACE_INTERVAL = 0.22;
+// A click that lands right after a rune press waits out this guard, so the rune reaches the open
+// phrase before the click is resolved instead of being read as a plain dig.
+const RUNE_CLICK_GUARD = 0.25;
 const RARE = new Set(MAGIC.rareBlocks);
 
 export function createGame(random) {
@@ -32,6 +35,8 @@ export function createGame(random) {
     target: null,
     digTimer: 0,
     placeTimer: 0,
+    runeGuard: 0,
+    pendingClick: null,
   };
 
   function emptySlots() {
@@ -310,6 +315,8 @@ export function createGame(random) {
     run.target = null;
     run.digTimer = 0;
     run.placeTimer = 0;
+    run.runeGuard = 0;
+    run.pendingClick = null;
     magic.reset();
     gabens.clear();
     particles.length = 0;
@@ -325,6 +332,8 @@ export function createGame(random) {
     magic.die();
     run.digTimer = 0;
     run.placeTimer = 0;
+    run.runeGuard = 0;
+    run.pendingClick = null;
   }
 
   function step(dt, input) {
@@ -339,23 +348,38 @@ export function createGame(random) {
 
       if (input.cancel) magic.cancel();
       for (const rune of input.runes) magic.addRune(rune);
+      if (input.runes.length > 0) run.runeGuard = RUNE_CLICK_GUARD;
 
       magic.update(dt, onMantle());
 
       const hit = aim();
 
+      run.runeGuard = Math.max(0, run.runeGuard - dt);
       run.digTimer = Math.max(0, run.digTimer - dt);
       run.placeTimer = Math.max(0, run.placeTimer - dt);
-      if (input.dig && run.digTimer === 0) {
-        cast('dig', hit);
-        run.digTimer = DIG_INTERVAL;
+
+      if (run.runeGuard > 0) {
+        // Hold the click until the rune guard expires; keep only the latest click so a double press
+        // cannot turn into two casts when the guard lifts.
+        if (input.dig) run.pendingClick = 'dig';
+        if (input.place) run.pendingClick = 'place';
+        run.digTimer = 0;
+        run.placeTimer = 0;
+      } else {
+        let action = run.pendingClick;
+        run.pendingClick = null;
+        if (!action && input.dig && run.digTimer === 0) action = 'dig';
+        if (!action && input.place && run.placeTimer === 0) action = 'place';
+
+        if (action === 'dig') {
+          cast('dig', hit);
+          run.digTimer = DIG_INTERVAL;
+        } else if (action === 'place') {
+          cast('place', hit);
+          run.placeTimer = PLACE_INTERVAL;
+        }
       }
       if (!input.dig) run.digTimer = 0;
-
-      if (input.place && run.placeTimer === 0) {
-        cast('place', hit);
-        run.placeTimer = PLACE_INTERVAL;
-      }
       if (!input.place) run.placeTimer = 0;
     } else {
       // Dark: the body and the phrase are frozen, only the wait for light moves.
@@ -363,6 +387,8 @@ export function createGame(random) {
       magic.update(dt, false);
       run.digTimer = 0;
       run.placeTimer = 0;
+      run.runeGuard = 0;
+      run.pendingClick = null;
     }
 
     gabens.update(dt, player, magic);
@@ -383,7 +409,7 @@ export function createGame(random) {
     mantles,
     spawn: built.spawn,
     baseY: built.baseY,
-    cabin: built.cabin,
+    cafe: built.cafe,
     reset,
     step,
     aim,

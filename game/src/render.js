@@ -731,12 +731,34 @@ export function createRenderer(canvas) {
     }
   }
 
+  const HUD_MARGIN = 16;
+
+  function fontFor(size) {
+    return `bold ${size}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  }
+
+  function textWidth(text, size) {
+    ctx.font = fontFor(size);
+    return ctx.measureText(text).width;
+  }
+
+  /** Shrink a label until it fits `maxWidth`, so no HUD line can run off a wide or narrow screen. */
+  function fittedSize(text, size, maxWidth, minSize = 8) {
+    let fitted = size;
+    while (fitted > minSize && textWidth(text, fitted) > maxWidth) fitted -= 1;
+    return fitted;
+  }
+
   function label(text, x, y, size, color, align = 'center') {
-    ctx.font = `bold ${size}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.font = fontFor(size);
     ctx.textAlign = align;
     ctx.textBaseline = 'middle';
     ctx.fillStyle = color;
     ctx.fillText(text, x, y);
+  }
+
+  function labelFit(text, x, y, size, color, maxWidth, align = 'center', minSize = 8) {
+    label(text, x, y, fittedSize(text, size, maxWidth, minSize), color, align);
   }
 
   /* ------------------------------------------------------------ runewright */
@@ -973,31 +995,51 @@ export function createRenderer(canvas) {
     const magic = game.magic;
     const cx = VIEW.width / 2;
     const baseY = VIEW.height - 118;
+    const maxWidth = VIEW.width - HUD_MARGIN * 2;
 
     if (magic.messageTimer > 0) {
-      label(magic.message, cx, baseY - 30, 13, magic.flash > 0 ? '#ff8a5c' : '#d8e6ff');
+      labelFit(
+        magic.message,
+        cx,
+        baseY - 30,
+        13,
+        magic.flash > 0 ? '#ff8a5c' : '#d8e6ff',
+        maxWidth,
+      );
     }
 
     if (magic.draft.length === 0) {
-      label(
+      labelFit(
         'Q BALIK   ⇧W KUKUH   E SULAP   R JADI   ·   klik untuk menutup ejaan',
         cx,
         baseY,
         11,
         'rgba(210, 230, 255, 0.42)',
+        maxWidth,
       );
       return;
     }
 
-    const pad = 9;
-    const height = 24;
-    const gap = 30;
-    ctx.font = 'bold 13px ui-monospace, SFMono-Regular, Menlo, monospace';
-    const widths = magic.draft.map((name) => ctx.measureText(name).width + pad * 2);
-    let total = gap * (magic.draft.length - 1);
-    for (const width of widths) total += width;
+    // Lay the rune row out at 13px, then shrink it step by step if the phrase would run off screen.
+    let size = 13;
+    let pad = 9;
+    let gap = 30;
+    let height = 24;
+    let widths = [];
+    let total = 0;
+    for (;;) {
+      ctx.font = fontFor(size);
+      widths = magic.draft.map((name) => ctx.measureText(name).width + pad * 2);
+      total = gap * (magic.draft.length - 1);
+      for (const width of widths) total += width;
+      if (total <= maxWidth || size <= 8) break;
+      size -= 1;
+      pad = Math.max(4, Math.round((9 * size) / 13));
+      gap = Math.max(14, Math.round((30 * size) / 13));
+      height = Math.max(18, Math.round((24 * size) / 13));
+    }
 
-    let x = cx - total / 2;
+    let x = Math.max(HUD_MARGIN, cx - total / 2);
     for (let i = 0; i < magic.draft.length; i += 1) {
       const name = magic.draft[i];
       const width = widths[i];
@@ -1007,20 +1049,21 @@ export function createRenderer(canvas) {
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.5;
       ctx.strokeRect(x + 0.75, baseY - height / 2 + 0.75, width - 1.5, height - 1.5);
-      label(name, x + width / 2, baseY, 13, color);
+      labelFit(name, x + width / 2, baseY, size, color, width - 6);
       x += width;
       if (i < magic.draft.length - 1) {
-        label('→', x + gap / 2, baseY, 14, 'rgba(255, 255, 255, 0.45)');
+        label('→', x + gap / 2, baseY, Math.max(10, size + 1), 'rgba(255, 255, 255, 0.45)');
         x += gap;
       }
     }
 
-    label(
+    labelFit(
       `− ${magic.draft.length * MAGIC.runeCost} CAHAYA`,
       cx,
       baseY + height / 2 + 12,
       10,
       'rgba(190, 230, 255, 0.6)',
+      maxWidth,
     );
   }
 
@@ -1050,8 +1093,13 @@ export function createRenderer(canvas) {
 
   function drawHotbar(game) {
     const slots = game.run.slots;
-    const size = 48;
-    const gap = 6;
+    const maxWidth = VIEW.width - HUD_MARGIN * 2;
+    const baseSize = 48;
+    const baseGap = 6;
+    const baseWidth = slots.length * baseSize + (slots.length - 1) * baseGap;
+    const scale = Math.min(1, maxWidth / baseWidth);
+    const size = Math.max(28, Math.floor(baseSize * scale));
+    const gap = Math.max(2, Math.floor(baseGap * scale));
     const width = slots.length * size + (slots.length - 1) * gap;
     const x0 = Math.round((VIEW.width - width) / 2);
     const y = VIEW.height - size - 14;
@@ -1067,7 +1115,7 @@ export function createRenderer(canvas) {
 
       const stack = slots[i];
       if (stack.kind !== AIR && stack.count > 0) {
-        const pad = 7;
+        const pad = Math.max(4, Math.round((7 * size) / 48));
         ctx.drawImage(textureFor(stack.kind, 2, 0), x + pad, y + pad, size - pad * 2, size - pad * 2);
         label(String(stack.count), x + size - 5, y + size - 9, 11, 'rgba(10, 8, 6, 0.85)', 'right');
         label(String(stack.count), x + size - 6, y + size - 10, 11, '#f4f0e6', 'right');
@@ -1077,7 +1125,7 @@ export function createRenderer(canvas) {
 
     const stack = slots[game.run.selected];
     const name = stack && stack.kind !== AIR ? BLOCK_NAME[stack.kind] : 'Pocket empty';
-    label(name, VIEW.width / 2, y - 14, 13, 'rgba(255, 255, 255, 0.88)');
+    labelFit(name, VIEW.width / 2, y - 14, 13, 'rgba(255, 255, 255, 0.88)', maxWidth);
   }
 
   /** The click-to-enter card: controls, title and a reminder that the pointer is free. */

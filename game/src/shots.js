@@ -32,12 +32,12 @@ function fillPocket(game) {
   game.run.selected = 2;
 }
 
-/** At spawn, facing the cabin door: the opening view. */
+/** At spawn, facing the cafe door: the opening view. */
 function stageStart(game) {
   game.reset();
 }
 
-/** Beside the flower pots, looking across the lawn at the cabin. */
+/** Beside the flower pots, looking across the lawn at the cafe. */
 function stagePlay(game) {
   game.reset();
   fillPocket(game);
