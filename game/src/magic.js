@@ -1,10 +1,11 @@
-// RUNEWRIGHT: the spell grammar and the two meters. A spell is one to three runes read in order and
-// closed with a click; the sequence picks the effect. CAHAYA is the battery (8 per rune), ESENSI is
-// the purse the mantle circles burn to refill light. A phrase that is not in the grammar, or that the
-// battery cannot pay for, is a misspoken spell and lets a GABEN loose.
+// The spell grammar and the two meters. A spell is one to three runes read in order and closed
+// with a click; the click side (dig or place) and the sequence together name the effect. CAHAYA is
+// the battery (8 light per rune), ESENSI is the purse the mantle rings burn to refill light. A
+// phrase outside the grammar, or one the battery cannot pay for, is a misspoken spell.
 import { MAGIC, MANTLE, RUNES } from './config.js';
 
-// action/sequence -> spell id. Only these exact phrases do something; every other order is a mistake.
+// action/sequence -> spell id. Only these six exact phrases are words; every other order is a
+// misspelling that will birth a GABEN.
 export const SPELLS = {
   'dig/BALIK': 'balik',
   'dig/SULAP+BALIK': 'sulap-balik',
@@ -35,7 +36,7 @@ export function createMagic() {
     state.messageTimer = seconds;
   }
 
-  /** Add one rune to the open phrase. At the three-rune cap the press is ignored, not misfired. */
+  /** Press one rune into the open phrase. Ignored at the three-rune cap, never misfired. */
   function addRune(name) {
     if (state.dead) return false;
     if (!RUNES.includes(name)) return false;
@@ -50,15 +51,19 @@ export function createMagic() {
 
   /**
    * Read the open phrase for a click. `none` means nothing was composed (plain right click still
-   * builds), `invalid` means the phrase is not a spell or the light cannot pay for it.
+   * builds); `invalid` means the phrase is not a spell or the light cannot pay for it.
    */
   function resolve(action) {
     if (state.draft.length === 0) return { type: 'none' };
     const key = `${action}/${state.draft.join('+')}`;
     const id = SPELLS[key];
-    if (!id) return { type: 'invalid', id: null, reason: 'ejaan', cost: spellCost(state.draft) };
+    if (!id) {
+      return { type: 'invalid', id: null, reason: 'ejaan', cost: spellCost(state.draft) };
+    }
     const cost = spellCost(state.draft);
-    if (state.light < cost) return { type: 'invalid', id: null, reason: 'cahaya', cost };
+    if (state.light < cost) {
+      return { type: 'invalid', id: null, reason: 'cahaya', cost };
+    }
     return { type: 'spell', id, cost, runes: state.draft.slice() };
   }
 
@@ -77,19 +82,20 @@ export function createMagic() {
     state.essence += amount;
   }
 
-  /** A hostile drain (a GABEN touching). Never takes the purse, only the battery. */
+  /** A hostile drain (a GABEN touching). Takes only light, never the purse. */
   function drain(amount) {
     state.light = Math.max(0, state.light - amount);
     if (state.light <= 0) {
+      state.light = 0;
       state.dead = true;
       state.draft.length = 0;
     }
   }
 
   /**
-   * Advance the meters one fixed step. While dark the only thing that happens is the slow wait for
-   * light; on a mantle ring, essence is traded for light at the configured rates; under open sky a
-   * small trickle creeps back, so a wizard who over-spent can walk outside instead of standing still.
+   * Advance the meters one fixed step. While dark, only the slow wait for light happens. On a
+   * mantle ring, essence is traded for light at the configured rates. Under open sky a small
+   * trickle creeps back so an over-spent wizard can walk outside instead of standing still.
    */
   function update(dt, standing, sunlit = false) {
     state.flash = Math.max(0, state.flash - dt * 2.5);
@@ -118,7 +124,7 @@ export function createMagic() {
     }
   }
 
-  /** Fall death: back to the spawn with a full battery, half the purse burnt, runes untouched. */
+  /** Fall death: back to spawn with a full battery, half the purse burnt, runes untouched. */
   function die() {
     state.light = MAGIC.lightMax;
     state.essence = Math.floor(state.essence / 2);
@@ -127,7 +133,7 @@ export function createMagic() {
     say('BALIK KE AWAL', 2);
   }
 
-  /** Full restart (the game reset and the screenshot staging call this). */
+  /** Full restart used by game reset and screenshot staging. */
   function reset() {
     state.light = MAGIC.lightMax;
     state.essence = 0;

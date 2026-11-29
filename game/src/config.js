@@ -105,14 +105,14 @@ export const RUNE_COLOR = {
   JADI: '#ff8a5c',
 };
 
-// CAHAYA is the battery every spell burns: 7 light per rune, so a three-rune phrase costs 21. At 0
+// CAHAYA is the battery every spell burns: 8 light per rune, so a three-rune phrase costs 24. At 0
 // the screen goes black and the wizard can only wait for the slow dead regen to bring it back.
 // Standing under open sky also earns a quiet trickle, so daylight is the slow way back instead of a
 // dead end; the mantle circles are still four times faster. ESENSI is the purse: 1 per dug cube, 2 for
 // a rare one, and the mantle circles burn 1 per second.
 export const MAGIC = {
   lightMax: 100,
-  runeCost: 7,
+  runeCost: 8,
   maxDraft: 3,
   essencePerCube: 1,
   essencePerRare: 2,
@@ -130,7 +130,7 @@ export const MAGIC = {
 // once it is properly touching; BALIK aimed at it pops it.
 export const GABEN = {
   speed: 1.15,
-  drain: 3,
+  drain: 4,
   touch: 0.7,
   spawnAheadMin: 3,
   spawnAheadMax: 4,
