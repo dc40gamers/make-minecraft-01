@@ -12,8 +12,14 @@ those rules govern this repo.
 ## Layout
 
 - `game/index.html` — the only required page: a full-window `<canvas id="game">` plus a module script.
-- `game/src/` — the game, one clear job per module. Current committed modules:
+- `game/src/` — the game, one clear job per module:
   - `main.js` — boot, fixed 1/60 s loop, title/play/paused/won/lost modes, `?seed=` and `?shot=`.
+  - `config.js` — every tuning number: block ids, player, and the LAMP/AMBIENT/ORE/ROOF tables.
+  - `lamp.js` — pure light model (`lampState`, `depthTier`, `darknessAt`), no timers or state.
+  - `world.js` — `Uint8Array` grid plus `roofStrengthAt`/`stressAt` (load from empty cells below).
+  - `roof.js` — deterministic collapse: `roofLimitAt`, `roofRatioAt`, `unstableRoofCells`, `collapseRoof`.
+  - `game.js` — the rules: dig/place, falls, per-step roof check, win and the two loss reasons.
+  - `render.js` — canvas only: world, roof cracks, HUD, title/end overlays.
   - `player.js` — player box: movement, per-axis collision, reach and overlap tests.
   - `input.js` — keyboard/mouse; held state plus one-shot action bit flags.
   - `random.js` — seeded mulberry32 PRNG (same seed ⇒ same world, for repeatable screenshots).
@@ -25,10 +31,10 @@ those rules govern this repo.
   scorer's byte for byte).
 - `.makefun/owner.json` — reward wallet id.
 
-Working-tree note: `README.md` and `main.ts` exist in `HEAD` but are currently deleted, and the
-game is being rebuilt round by round: `config.js`, `lamp.js` and `world.js` are back, while
-`game.js`, `render.js`, `roof.js` and `shots.js` are still missing, so `game/src/main.js` does not
-load yet. Run `git status` before assuming a file exists.
+Working-tree note: `README.md`, `main.ts` and `game/src/shots.js` are still missing (the game is
+being rebuilt round by round), so `game/src/main.js` imports a module that does not exist yet and
+the page will not load. `config.js`, `lamp.js`, `world.js`, `roof.js`, `game.js` and `render.js` are
+back. Run `git status` before assuming a file exists.
 
 ## Commands
 
