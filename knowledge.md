@@ -12,7 +12,7 @@ those rules govern this repo.
 ## Layout
 
 - `game/index.html` — the only required page: a full-window `<canvas id="game">` plus a module script.
-- `game/src/` — the game, one clear job per module:
+- `game/src/` — the game, one clear job per module (all of these now exist):
   - `main.js` — boot, fixed 1/60 s loop, title/play/paused/won/lost modes, `?seed=` and `?shot=`.
   - `config.js` — every tuning number: block ids, player, and the LAMP/AMBIENT/ORE/ROOF tables.
   - `lamp.js` — pure light model (`lampState`, `depthTier`, `darknessAt`), no timers or state.
@@ -32,10 +32,9 @@ those rules govern this repo.
   scorer's byte for byte).
 - `.makefun/owner.json` — reward wallet id.
 
-Working-tree note: `README.md` and `main.ts` are still missing (the game is being rebuilt round by
-round), but every `game/src/` module the page imports now exists, so `node serve.ts` can run the
-game. Run `git status` before assuming a file exists; the images in `screenshots/` predate the
-current build until they are re-shot.
+Working-tree note: the code is complete and `node serve.ts` can run the game. The images in
+`screenshots/` still predate the current build until they are re-shot against `shots.json`. Run
+`git status` before assuming a file exists.
 
 ## Commands
 
