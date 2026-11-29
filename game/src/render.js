@@ -1,7 +1,7 @@
 // Canvas presentation only: it reads game state and never writes it. The camera is the game's
 // window, tiles are drawn relative to it, and the reason on a lost screen comes straight from the
 // run, so a cave-in and a dead lamp never look alike.
-import { AIR, DIRT, GEM, LAVA, ORE, PLAYER, STONE, TILE, VIEW } from './config.js';
+import { AIR, DIRT, GEM, LAMP, LAVA, ORE, PLAYER, STONE, TILE, VIEW } from './config.js';
 import {
   BURIED_REASON,
   DARK_REASON,
@@ -220,13 +220,23 @@ export function createRenderer(canvas) {
     ctx.fillStyle = '#151924';
     ctx.fillRect(x, y, width, height);
     ctx.fillStyle = color;
+    // The fill is the meter: it shrinks as the lamp drains, so the width itself carries the value.
     ctx.fillRect(x, y, width * clamp01(ratio), height);
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
     ctx.lineWidth = 1;
     ctx.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1);
   }
 
-  /** Corner HUD only: the camera keeps the player in the middle, clear of both panels. */
+  /** A thin notch on a bar, so a threshold reads as a line rather than a colour change alone. */
+  function drawTick(x, y, height) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.fillRect(Math.round(x), y, 1, height);
+  }
+
+  /**
+   * Corner HUD only. The camera keeps the player in the middle of the view and both panels sit in
+   * the top corners, so the meter never covers the digger or the cell being aimed at.
+   */
   function drawHud(game, roofRisk) {
     const lamp = game.run.lamp;
     const left = HUD_MARGIN;
@@ -245,7 +255,10 @@ export function createRenderer(canvas) {
       'right',
     );
     drawBar(barX, HUD_MARGIN + 25, barW, 13, lamp.ratio, lampColor(lamp.ratio));
+    // The notch marks where CRITICAL begins, so the bar warns before the label flips.
+    drawTick(barX + barW * LAMP.criticalRatio, HUD_MARGIN + 24, 15);
     label(`DEPTH ${Math.round(game.run.depth)} tiles`, left + 8, HUD_MARGIN + 58, 12, '#9aa3b8', 'left');
+    label(`TIER ${lamp.tier + 1}`, left + HUD_WIDTH - 8, HUD_MARGIN + 58, 11, '#6f788c', 'right');
 
     const panelX = right - 208;
     drawPanel(panelX, HUD_MARGIN, 208, HUD_HEIGHT);
@@ -254,6 +267,7 @@ export function createRenderer(canvas) {
     label('ROOF RISK', panelX + 10, HUD_MARGIN + 38, 12, '#9aa3b8', 'left');
     label(`${Math.round(clamp01(roofRisk) * 100)}%`, right - 10, HUD_MARGIN + 38, 12, roofColor(roofRisk), 'right');
     drawBar(panelX + 10, HUD_MARGIN + 48, 188, 9, roofRisk, roofColor(roofRisk));
+    drawTick(panelX + 10 + 188 * CRACK_START, HUD_MARGIN + 47, 11);
     label(
       roofRisk >= 1 ? 'GIVE WAY' : roofRisk >= 0.75 ? 'FAILING' : roofRisk >= CRACK_START ? 'CRACKING' : 'HOLDING',
       panelX + 10,
@@ -350,8 +364,13 @@ export function createRenderer(canvas) {
     if (mode === MODE_LOST) {
       const buried = reason === BURIED_REASON;
       const dark = reason === DARK_REASON;
+      const accent = buried ? '#ff7a5c' : '#8fb8ff';
+      // Two clearly different palettes, icons and headlines: rock and heat for a cave-in, cold blue
+      // and a dead wick for the lamp. The reason line is the run's own string, never rewritten.
       ctx.fillStyle = buried ? 'rgba(34, 8, 5, 0.84)' : 'rgba(2, 7, 19, 0.88)';
       ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+      ctx.fillStyle = accent;
+      ctx.fillRect(0, 0, VIEW.width, 4);
       if (buried) drawBuriedIcon(cx, cy - 188);
       else drawDarkIcon(cx, cy - 188);
       label(
@@ -359,14 +378,15 @@ export function createRenderer(canvas) {
         cx,
         cy - 116,
         54,
-        buried ? '#ff7a5c' : '#8fb8ff',
+        accent,
       );
       label(reason, cx, cy - 62, 24, '#eef1f8');
-      label(`SCORE ${scoreOf(game.run)}`, cx, cy + 6, 30, '#f2c14e');
+      label('FINAL SCORE', cx, cy - 14, 12, '#aab2c5');
+      label(String(scoreOf(game.run)), cx, cy + 16, 34, '#f2c14e');
       label(
         `${game.run.gems} / ${ORE.target} gems  ·  ${Math.round(game.run.depth)} tiles deep`,
         cx,
-        cy + 46,
+        cy + 52,
         15,
         '#aab2c5',
       );

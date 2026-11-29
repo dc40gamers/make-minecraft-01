@@ -20,6 +20,7 @@ those rules govern this repo.
   - `roof.js` — deterministic collapse: `roofLimitAt`, `roofRatioAt`, `unstableRoofCells`, `collapseRoof`.
   - `game.js` — the rules: dig/place, falls, per-step roof check, win and the two loss reasons.
   - `render.js` — canvas only: world, roof cracks, HUD, title/end overlays.
+  - `shots.js` — `stageShot(name, game)` stages the `start`/`play`/`end` screenshot scenes.
   - `player.js` — player box: movement, per-axis collision, reach and overlap tests.
   - `input.js` — keyboard/mouse; held state plus one-shot action bit flags.
   - `random.js` — seeded mulberry32 PRNG (same seed ⇒ same world, for repeatable screenshots).
@@ -31,10 +32,10 @@ those rules govern this repo.
   scorer's byte for byte).
 - `.makefun/owner.json` — reward wallet id.
 
-Working-tree note: `README.md`, `main.ts` and `game/src/shots.js` are still missing (the game is
-being rebuilt round by round), so `game/src/main.js` imports a module that does not exist yet and
-the page will not load. `config.js`, `lamp.js`, `world.js`, `roof.js`, `game.js` and `render.js` are
-back. Run `git status` before assuming a file exists.
+Working-tree note: `README.md` and `main.ts` are still missing (the game is being rebuilt round by
+round), but every `game/src/` module the page imports now exists, so `node serve.ts` can run the
+game. Run `git status` before assuming a file exists; the images in `screenshots/` predate the
+current build until they are re-shot.
 
 ## Commands
 
