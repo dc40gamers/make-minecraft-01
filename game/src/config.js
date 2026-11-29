@@ -105,12 +105,14 @@ export const RUNE_COLOR = {
   JADI: '#ff8a5c',
 };
 
-// CAHAYA is the battery every spell burns: 8 light per rune, so a three-rune phrase costs 24. At 0
+// CAHAYA is the battery every spell burns: 7 light per rune, so a three-rune phrase costs 21. At 0
 // the screen goes black and the wizard can only wait for the slow dead regen to bring it back.
-// ESENSI is the purse: 1 per dug cube, 2 for a rare one, and the mantle circles burn 1 per second.
+// Standing under open sky also earns a quiet trickle, so daylight is the slow way back instead of a
+// dead end; the mantle circles are still four times faster. ESENSI is the purse: 1 per dug cube, 2 for
+// a rare one, and the mantle circles burn 1 per second.
 export const MAGIC = {
   lightMax: 100,
-  runeCost: 8,
+  runeCost: 7,
   maxDraft: 3,
   essencePerCube: 1,
   essencePerRare: 2,
@@ -118,17 +120,18 @@ export const MAGIC = {
   collapseChance: 0.28,
   collapseDepth: 2,
   deadRegen: 2.5,
+  sunRegen: 1.4,
   reviveAt: 8,
 };
 
 // GABEN: a small dark cube born from a misspoken phrase. It is born three to four blocks out and a
 // little to the side, so it reads as a creature rather than a smudge on the lens, then climbs out of
-// the floor over `riseTime`. It drifts to the player and eats 4 light a second while touching;
-// BALIK aimed at it pops it.
+// the floor over `riseTime`. It drifts toward the player slower than they walk, and only eats light
+// once it is properly touching; BALIK aimed at it pops it.
 export const GABEN = {
-  speed: 1.5,
-  drain: 4,
-  touch: 0.85,
+  speed: 1.15,
+  drain: 3,
+  touch: 0.7,
   spawnAheadMin: 3,
   spawnAheadMax: 4,
   spawnSide: 1.1,

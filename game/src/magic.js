@@ -88,9 +88,10 @@ export function createMagic() {
 
   /**
    * Advance the meters one fixed step. While dark the only thing that happens is the slow wait for
-   * light; on a mantle ring, essence is traded for light at the configured rates.
+   * light; on a mantle ring, essence is traded for light at the configured rates; under open sky a
+   * small trickle creeps back, so a wizard who over-spent can walk outside instead of standing still.
    */
-  function update(dt, standing) {
+  function update(dt, standing, sunlit = false) {
     state.flash = Math.max(0, state.flash - dt * 2.5);
     state.messageTimer = Math.max(0, state.messageTimer - dt);
 
@@ -112,6 +113,8 @@ export function createMagic() {
         MAGIC.lightMax,
         state.light + MANTLE.lightPerSec * dt * ratio,
       );
+    } else if (sunlit && state.light < MAGIC.lightMax) {
+      state.light = Math.min(MAGIC.lightMax, state.light + MAGIC.sunRegen * dt);
     }
   }
 
