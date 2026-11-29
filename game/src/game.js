@@ -13,8 +13,8 @@ export const MODE_PAUSED = 'paused';
 export const MODE_WON = 'won';
 export const MODE_LOST = 'lost';
 
-const BURIED_REASON = 'Buried under the roof';
-const DARK_REASON = 'The lamp went dark';
+export const BURIED_REASON = 'Buried under the roof';
+export const DARK_REASON = 'The lamp went dark';
 
 const MINE = {
   width: 64,
@@ -62,6 +62,7 @@ export function createGame(random) {
     time: 0,
     blocksDug: 0,
     gems: 0,
+    depth: 0,
     reason: '',
     lamp: lampState({ blocksDug: 0, depth: 0, elapsed: 0 }),
   };
@@ -132,6 +133,7 @@ export function createGame(random) {
     run.time = 0;
     run.blocksDug = 0;
     run.gems = 0;
+    run.depth = 0;
     run.reason = '';
     run.lamp = lampState({ blocksDug: 0, depth: 0, elapsed: 0 });
     updateCamera();
@@ -148,6 +150,7 @@ export function createGame(random) {
 
     const feet = player.body.y + PLAYER.height;
     const depth = Math.max(0, feet - MINE.surfaceRow);
+    run.depth = depth;
     run.lamp = lampState({ blocksDug: run.blocksDug, depth, elapsed: run.time });
     if (run.lamp.out) {
       finish(MODE_LOST, DARK_REASON);

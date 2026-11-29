@@ -1,8 +1,16 @@
 // Canvas presentation only: it reads game state and never writes it. The camera is the game's
-// window, tiles are drawn relative to it, and the two loss reasons come straight from the run so
-// the player can tell a cave-in from an empty lamp.
+// window, tiles are drawn relative to it, and both loss reasons come straight from the run so the
+// player can tell a cave-in from an empty lamp at a glance.
 import { AIR, DIRT, GEM, LAVA, ORE, PLAYER, STONE, TILE, VIEW } from './config.js';
-import { MODE_LOST, MODE_PAUSED, MODE_PLAY, MODE_TITLE, MODE_WON } from './game.js';
+import {
+  BURIED_REASON,
+  DARK_REASON,
+  MODE_LOST,
+  MODE_PAUSED,
+  MODE_PLAY,
+  MODE_TITLE,
+  MODE_WON,
+} from './game.js';
 import { roofLimitAt } from './roof.js';
 
 const BLOCK_COLORS = {
@@ -13,7 +21,29 @@ const BLOCK_COLORS = {
 
 const CRACK_START = 0.45; // share of the collapse limit where the first crack shows
 const CRACK_FULL = 0.95;  // at this share the cell is drawn fully cracked
-const HUD_MARGIN = 16;
+const HUD_MARGIN = 8;
+const HUD_WIDTH = 248;
+const HUD_HEIGHT = 82;
+const SCORE_PER_GEM = 100;
+const SCORE_PER_BLOCK = 5;
+
+function clamp01(value) {
+  return Math.min(1, Math.max(0, value));
+}
+
+/** Green with a full lamp, yellow mid-way, red as it dies. */
+function lampColor(ratio) {
+  return `hsl(${8 + 112 * clamp01(ratio)}, 72%, 55%)`;
+}
+
+/** Green with a calm roof, red as the nearest ceiling reaches collapse. */
+function roofColor(risk) {
+  return `hsl(${120 - 112 * clamp01(risk)}, 78%, 55%)`;
+}
+
+function scoreOf(run) {
+  return run.gems * SCORE_PER_GEM + run.blocksDug * SCORE_PER_BLOCK;
+}
 
 export function createRenderer(canvas) {
   const ctx = canvas.getContext('2d');
@@ -71,21 +101,21 @@ export function createRenderer(canvas) {
     }
   }
 
+  /** Draw the visible mine and return the worst roof stress ratio on screen, for the HUD. */
   function drawWorld(game) {
     const { world, camera } = game;
-    const camX = camera.x;
-    const camY = camera.y;
-    const firstX = Math.max(0, Math.floor(camX));
-    const lastX = Math.min(world.width - 1, Math.ceil(camX + VIEW.width / TILE));
-    const firstY = Math.max(0, Math.floor(camY));
-    const lastY = Math.min(world.height - 1, Math.ceil(camY + VIEW.height / TILE));
+    let worst = 0;
+    const firstX = Math.max(0, Math.floor(camera.x));
+    const lastX = Math.min(world.width - 1, Math.ceil(camera.x + VIEW.width / TILE));
+    const firstY = Math.max(0, Math.floor(camera.y));
+    const lastY = Math.min(world.height - 1, Math.ceil(camera.y + VIEW.height / TILE));
 
     for (let y = firstY; y <= lastY; y += 1) {
       for (let x = firstX; x <= lastX; x += 1) {
         const block = world.get(x, y);
         if (block === AIR) continue;
-        const px = Math.round((x - camX) * TILE);
-        const py = Math.round((y - camY) * TILE);
+        const px = Math.round((x - camera.x) * TILE);
+        const py = Math.round((y - camera.y) * TILE);
         drawBlock(block, px, py);
 
         const limit = roofLimitAt(world, x, y);
@@ -93,6 +123,7 @@ export function createRenderer(canvas) {
           const stress = world.stressAt(x, y);
           if (stress > 0) {
             const ratio = stress / limit;
+            if (ratio > worst) worst = ratio;
             if (ratio >= CRACK_START) {
               const severity = Math.min(1, (ratio - CRACK_START) / (CRACK_FULL - CRACK_START));
               drawCracks(px, py, x, y, severity);
@@ -101,6 +132,7 @@ export function createRenderer(canvas) {
         }
       }
     }
+    return worst;
   }
 
   function drawFalls(game) {
@@ -140,37 +172,110 @@ export function createRenderer(canvas) {
     ctx.strokeRect(px + 0.5, py + 0.5, TILE - 1, TILE - 1);
   }
 
-  function drawHud(game) {
-    const lamp = game.run.lamp;
-    const barW = 190;
-    const barH = 14;
-    const x = HUD_MARGIN;
-    const y = HUD_MARGIN + 18;
-
-    ctx.fillStyle = 'rgba(4, 5, 9, 0.65)';
-    ctx.fillRect(x - 2, y - 2, barW + 4, barH + 4);
-    ctx.fillStyle = lamp.critical ? '#ff5d4d' : '#8fe3c6';
-    ctx.fillRect(x, y, barW * lamp.ratio, barH);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+  function drawPanel(x, y, width, height) {
+    ctx.fillStyle = 'rgba(4, 6, 10, 0.72)';
+    ctx.fillRect(x, y, width, height);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(x + 0.5, y + 0.5, barW - 1, barH - 1);
+    ctx.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1);
+  }
 
-    label('LAMP', x, HUD_MARGIN + 6, 12, '#cdd3e0', 'left');
-    label(`${Math.ceil(lamp.ratio * 100)}%`, x + barW, HUD_MARGIN + 6, 12, '#cdd3e0', 'right');
-    label(`GEMS ${game.run.gems} / ${ORE.target}`, VIEW.width - HUD_MARGIN, HUD_MARGIN + 12, 18, '#63f5d6', 'right');
+  function drawBar(x, y, width, height, ratio, color) {
+    ctx.fillStyle = '#151924';
+    ctx.fillRect(x, y, width, height);
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, width * clamp01(ratio), height);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1);
+  }
+
+  /** Corner HUD only: the camera keeps the player in the middle, clear of both panels. */
+  function drawHud(game, roofRisk) {
+    const lamp = game.run.lamp;
+    const left = HUD_MARGIN;
+    const right = VIEW.width - HUD_MARGIN;
+    const barX = left + 8;
+    const barW = HUD_WIDTH - 16;
+
+    drawPanel(left, HUD_MARGIN, HUD_WIDTH, HUD_HEIGHT);
+    label('LAMP', left + 8, HUD_MARGIN + 13, 12, '#cdd3e0', 'left');
+    label(`${Math.ceil(lamp.ratio * 100)}%`, left + HUD_WIDTH - 8, HUD_MARGIN + 13, 12, '#cdd3e0', 'right');
+    drawBar(barX, HUD_MARGIN + 25, barW, 13, lamp.ratio, lampColor(lamp.ratio));
+    label(`DEPTH ${Math.round(game.run.depth)} tiles`, left + 8, HUD_MARGIN + 58, 12, '#9aa3b8', 'left');
+
+    const panelX = right - 208;
+    drawPanel(panelX, HUD_MARGIN, 208, HUD_HEIGHT);
+    label('GEMS', panelX + 10, HUD_MARGIN + 13, 12, '#9aa3b8', 'left');
+    label(`${game.run.gems} / ${ORE.target}`, right - 10, HUD_MARGIN + 13, 13, '#63f5d6', 'right');
+    label('ROOF RISK', panelX + 10, HUD_MARGIN + 38, 12, '#9aa3b8', 'left');
+    label(`${Math.round(clamp01(roofRisk) * 100)}%`, right - 10, HUD_MARGIN + 38, 12, roofColor(roofRisk), 'right');
+    drawBar(panelX + 10, HUD_MARGIN + 48, 188, 9, roofRisk, roofColor(roofRisk));
+    label(
+      roofRisk >= 1 ? 'GIVE WAY' : roofRisk >= 0.7 ? 'CRACKING' : 'HOLDING',
+      panelX + 10,
+      HUD_MARGIN + 68,
+      11,
+      roofRisk >= 1 ? '#ff5d4d' : '#9aa3b8',
+      'left',
+    );
+  }
+
+  function drawBuriedIcon(cx, cy) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = '#4a2419';
+    ctx.strokeStyle = '#ff8a66';
+    ctx.lineWidth = 2;
+    const slabs = [
+      [-42, -28, 42],[2, -28, 42],
+      [-24, 2, 48],[26, 6, 40],
+      [-4, 36, 52],
+    ];
+    for (const [x, y, size] of slabs) {
+      ctx.fillRect(x, y, size, 24);
+      ctx.strokeRect(x + 0.5, y + 0.5, size - 1, 23);
+      ctx.beginPath();
+      ctx.moveTo(x + size * 0.25, y + 4);
+      ctx.lineTo(x + size * 0.45, y + 13);
+      ctx.lineTo(x + size * 0.3, y + 20);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawDarkIcon(cx, cy) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.strokeStyle = '#8fb8ff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, -4, 26, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-12, 20);
+    ctx.lineTo(12, 20);
+    ctx.moveTo(-9, 28);
+    ctx.lineTo(9, 28);
+    ctx.stroke();
+    ctx.strokeStyle = '#ff5d4d';
+    ctx.beginPath();
+    ctx.moveTo(-22, -30);
+    ctx.lineTo(22, 24);
+    ctx.stroke();
+    ctx.restore();
   }
 
   function drawOverlay(game, best) {
     const { mode, reason } = game.run;
     if (mode === MODE_PLAY) return;
 
-    ctx.fillStyle = 'rgba(4, 5, 9, 0.74)';
-    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-
     const cx = VIEW.width / 2;
     const cy = VIEW.height / 2;
 
     if (mode === MODE_TITLE) {
+      ctx.fillStyle = 'rgba(4, 5, 9, 0.74)';
+      ctx.fillRect(0, 0, VIEW.width, VIEW.height);
       label('VEINLIGHT', cx, cy - 70, 64, '#63f5d6');
       label('Six gems. One lamp. A roof that remembers every block you take.', cx, cy - 10, 18, '#d8dce8');
       label('A / D move   W or Space jump   left click dig   right click build   P pause', cx, cy + 32, 14, '#9aa3b8');
@@ -180,23 +285,47 @@ export function createRenderer(canvas) {
     }
 
     if (mode === MODE_PAUSED) {
+      ctx.fillStyle = 'rgba(4, 5, 9, 0.74)';
+      ctx.fillRect(0, 0, VIEW.width, VIEW.height);
       label('PAUSED', cx, cy - 10, 52, '#d8dce8');
       label('P or Escape to keep digging', cx, cy + 48, 16, '#9aa3b8');
       return;
     }
 
     if (mode === MODE_WON) {
-      label('YOU MADE IT OUT', cx, cy - 46, 52, '#63f5d6');
-      label(reason, cx, cy + 16, 22, '#d8dce8');
-      label('Click or press Space to dive again', cx, cy + 72, 16, '#f2c14e');
+      ctx.fillStyle = 'rgba(2, 12, 11, 0.8)';
+      ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+      label('YOU MADE IT OUT', cx, cy - 70, 52, '#63f5d6');
+      label(reason, cx, cy - 8, 22, '#d8dce8');
+      label(`SCORE ${scoreOf(game.run)}`, cx, cy + 50, 30, '#f2c14e');
+      label('Click or press Space to dive again', cx, cy + 100, 16, '#d8dce8');
       return;
     }
 
     if (mode === MODE_LOST) {
-      const buried = reason === 'Buried under the roof';
-      label(buried ? 'BURIED' : 'DARKNESS', cx, cy - 56, 56, '#ff5d4d');
-      label(reason, cx, cy + 12, 26, '#d8dce8');
-      label('Click or press Space to try again', cx, cy + 72, 16, '#f2c14e');
+      const buried = reason === BURIED_REASON;
+      const dark = reason === DARK_REASON;
+      ctx.fillStyle = buried ? 'rgba(34, 8, 5, 0.84)' : 'rgba(2, 7, 19, 0.88)';
+      ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+      if (buried) drawBuriedIcon(cx, cy - 188);
+      else drawDarkIcon(cx, cy - 188);
+      label(
+        buried ? 'BURIED' : dark ? 'DARKNESS' : 'THE MINE WINS',
+        cx,
+        cy - 116,
+        54,
+        buried ? '#ff7a5c' : '#8fb8ff',
+      );
+      label(reason, cx, cy - 62, 24, '#eef1f8');
+      label(`SCORE ${scoreOf(game.run)}`, cx, cy + 6, 30, '#f2c14e');
+      label(
+        `${game.run.gems} / ${ORE.target} gems  ·  ${Math.round(game.run.depth)} tiles deep`,
+        cx,
+        cy + 46,
+        15,
+        '#aab2c5',
+      );
+      label('Click or press Space to try again', cx, cy + 100, 16, '#d8dce8');
     }
   }
 
@@ -207,11 +336,11 @@ export function createRenderer(canvas) {
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, VIEW.width, VIEW.height);
 
-    drawWorld(game);
+    const roofRisk = drawWorld(game);
+    drawMouseCell(game, mouse);
     drawFalls(game);
     drawPlayer(game);
-    drawMouseCell(game, mouse);
-    drawHud(game);
+    drawHud(game, roofRisk);
     drawOverlay(game, best);
   }
 
