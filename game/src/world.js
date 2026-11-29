@@ -1,13 +1,13 @@
 // The mine grid and the queries the game asks of it. Cells are integers in one flat Uint8Array, so
 // the whole mine is a single allocation that can be copied for a restart. Anything that is not AIR
-// is solid. The two roof queries are the twist's weak-point model: strength comes from the row's
-// depth tier, stress comes from the empty space hanging directly below a cell.
+// is solid. The two roof queries are the twist's weak-point model: strength comes from the block's
+// kind scaled by its row's depth tier, stress comes from the empty space hanging below a cell.
 import { AIR, AMBIENT, ROOF } from './config.js';
 
-/** The roof tier for a row: deeper rows are weaker and give way at a lower share of strength. */
+/** The roof tier for a row: deeper rows bear less of their block's strength. */
 function tierAt(y) {
   const tier = Math.floor(Math.max(0, y) / AMBIENT.tierHeight);
-  return Math.min(tier, ROOF.strength.length - 1);
+  return Math.min(tier, ROOF.depthScale.length - 1);
 }
 
 /**
@@ -56,12 +56,15 @@ export function createWorld(width, height, fill = AIR) {
   }
 
   /**
-   * The load a roof cell at (x, y) can bear. Only solid cells are roof; the deeper the row's tier,
-   * the less it holds, which is what makes the lower galleries the dangerous ones.
+   * The load a roof cell at (x, y) can bear. Only solid cells are roof. The block's own kind sets
+   * the base (soil is frail, stone strong) and the row's depth tier scales it down, so a soil
+   * ceiling is the one that fails first and a deep gallery is weaker than a shallow one.
    */
   function roofStrengthAt(x, y) {
-    if (!solid(x, y)) return 0;
-    return ROOF.strength[tierAt(y)];
+    const block = get(x, y);
+    if (block === AIR) return 0;
+    const base = ROOF.strength[block] ?? ROOF.fallbackStrength;
+    return base * ROOF.depthScale[tierAt(y)];
   }
 
   /**

@@ -17,6 +17,24 @@ export const GRASS = 5;
 export const COBBLE = 6;
 export const WOOD = 7;
 export const PLANK = 8;
+export const GRAVEL = 9;
+export const ROOT = 10;
+
+// Light spent cutting one block, by kind. Soil is the cheapest thing in the mine and stone is three
+// times dearer; the pocket does not care what a block costs, but the lamp does.
+export const BLOCK_COST = {
+  [GRASS]: 1,
+  [DIRT]: 1,
+  [GRAVEL]: 1,
+  [ROOT]: 1,
+  [WOOD]: 2,
+  [PLANK]: 2,
+  [STONE]: 3,
+  [COBBLE]: 3,
+  [GEM]: 3,
+  [LAVA]: 4,
+};
+export const DEFAULT_BLOCK_COST = 1;
 
 // The pocket: five stacks the digger carries. Same-kind blocks share a stack up to `stack`, then
 // spill into the next free slot; an empty slot has kind AIR and count 0.
@@ -34,13 +52,11 @@ export const PLAYER = {
   reach: 5,
 };
 
-// The lamp is the only light source. Digging spends it, the flame itself spends it slowly, and the
-// shallow surface zone gives a little back so that climbing out reads as relief. Deeper tiers make
-// every dug block cost more, which is what turns depth into a budget rather than a distance.
+// The lamp is the only light source. Digging spends it at the cut block's own price from BLOCK_COST,
+// the flame spends it slowly on its own, and the shallow surface zone gives a little back so that
+// climbing out reads as relief. Cheap soil still costs travel and burn, so depth stays a budget.
 export const LAMP = {
   max: 100,
-  drainPerBlock: 3, // light spent by one block in the first tier
-  drainPerTier: 2, // extra cost per tier deeper: the rock is hungrier down there
   burnPerSecond: 0.5, // the flame burns even when nothing is being dug
   surfaceZone: 12, // blocks below the surface that still breathe
   surfaceBonusPerBlock: 1.5, // light returned per block of that zone the digger is standing in
@@ -61,11 +77,25 @@ export const ORE = {
   minTier: 1,
 };
 
-// A roof cell bears less the deeper it sits and gives way at a share of its strength. Each empty
-// cell directly below adds `stressPerGap`, so a tall cave pushes harder on its ceiling than a low
-// one; `maxGaps` caps the count so one shaft cannot make the stress unbounded.
+// A roof cell bears load according to what it is made of and how deep it sits, and gives way at a
+// share of that strength. Soil is the frailest ceiling in the mine, stone and cobble the strongest,
+// so the cheap ground is the one that comes down on you: a bare soil ceiling over four dug cells
+// gives way where stone holds until six. Each empty cell directly below adds `stressPerGap`, so a
+// tall cave pushes harder on its ceiling than a low one; `maxGaps` caps the count so one shaft
+// cannot make the stress unbounded.
 export const ROOF = {
-  strength: [14, 12, 10, 8],
+  strength: {
+    [GRASS]: 9,
+    [DIRT]: 8,
+    [GRAVEL]: 6,
+    [ROOT]: 9,
+    [WOOD]: 10,
+    [PLANK]: 9,
+    [STONE]: 14,
+    [COBBLE]: 13,
+  },
+  fallbackStrength: 10, // gem, lava and any unlisted kind
+  depthScale: [1, 0.9, 0.8, 0.7], // bearing multiplier per depth tier, clamped at the last
   collapseAt: [0.8, 0.72, 0.64, 0.56],
   stressPerGap: 2,
   maxGaps: 8,

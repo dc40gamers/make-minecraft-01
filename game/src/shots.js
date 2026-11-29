@@ -13,9 +13,9 @@ const NEUTRAL_INPUT = {
   mouse: { x: 0, y: 0 },
 };
 
-// A two-step gallery. The tall half leaves three empty cells under its ceiling, which is 94% of the
-// collapse limit at this depth, so those cells are heavily cracked; the low half leaves two cells
-// (62%) and only hairline cracks. Neither reaches 1.0, so the roof holds while the shot is taken.
+// A two-step gallery cut into stone. The tall half leaves three empty cells under its ceiling, which
+// is about two thirds of the collapse limit at this depth, so those cells show clear cracks; the low
+// half leaves two cells and only hairline cracks. Neither reaches 1.0, so the roof holds.
 const GALLERY = {
   left: 26,
   right: 38,
@@ -65,6 +65,7 @@ function stagePlay(game) {
   standInGallery(game);
   game.run.time = 30;
   game.run.blocksDug = 14;
+  game.run.lightSpent = 76; // what fourteen stone blocks would have cost, so the lamp reads critical
   game.run.gems = 3;
   settle(game);
 }
@@ -76,6 +77,7 @@ function stageLost(game) {
   game.run.reason = BURIED_REASON;
   game.run.time = 34;
   game.run.blocksDug = 23;
+  game.run.lightSpent = 84;
   game.run.gems = 4;
 }
 

@@ -2,7 +2,26 @@
 // the roof is checked every fixed step, and the run ends with exactly one readable reason.
 // Rendering and input only read this state or call into it, so a seed plus the same inputs always
 // replay the same run.
-import { AIR, AMBIENT, COBBLE, DIRT, GEM, GRASS, ORE, PLANK, PLAYER, POCKET, STONE, TILE, VIEW, WOOD } from './config.js';
+import {
+  AIR,
+  AMBIENT,
+  BLOCK_COST,
+  COBBLE,
+  DEFAULT_BLOCK_COST,
+  DIRT,
+  GEM,
+  GRASS,
+  GRAVEL,
+  ORE,
+  PLANK,
+  PLAYER,
+  POCKET,
+  ROOT,
+  STONE,
+  TILE,
+  VIEW,
+  WOOD,
+} from './config.js';
 import { lampState } from './lamp.js';
 import { createPlayer } from './player.js';
 import { collapseRoof } from './roof.js';
@@ -23,7 +42,8 @@ const MINE = {
   width: 64,
   height: 72,
   surfaceRow: 8, // open sky above this row, solid ground below it
-  soilRows: 5, // dirt before the stone starts
+  soilMin: 3, // dirt rows under the grass crust; each column picks its own depth
+  soilMax: 5,
   spawnX: 32,
   edge: 3, // keep gems away from the world border
 };
@@ -32,17 +52,76 @@ function clamp(value, low, high) {
   return Math.min(high, Math.max(low, value));
 }
 
+const SOIL_TOP = MINE.surfaceRow + 1; // first dirt row under the grass crust
+const SOIL_BOTTOM = MINE.surfaceRow + MINE.soilMax; // deepest row soil can reach
+
 /**
- * Flat sky over layered earth: a grass crust, a band of soil, then stone. Cobble pockets and a
- * timber headframe near the spawn give every block kind a place to be seen and taken.
+ * Break up the soil band the way packed earth actually sits: strands of stone, pockets of loose
+ * gravel and old roots threading down from the grass. Only DIRT is replaced, so every vein stays
+ * inside the band and the stone floor below it is left as it is.
+ */
+function mixSoil(random, world) {
+  // Stone veins: short, mostly horizontal strands of rock that never leave the soil.
+  for (let i = 0; i < 7; i += 1) {
+    let x = MINE.edge + Math.floor(random() * (MINE.width - MINE.edge * 2));
+    let y = SOIL_TOP + Math.floor(random() * MINE.soilMax);
+    let dir = random() < 0.5 ? -1 : 1;
+    const length = 4 + Math.floor(random() * 4);
+    for (let step = 0; step < length; step += 1) {
+      if (world.get(x, y) === DIRT) world.set(x, y, STONE);
+      if (random() < 0.35) y = clamp(y + (random() < 0.5 ? -1 : 1), SOIL_TOP, SOIL_BOTTOM);
+      x += dir;
+      if (x <= MINE.edge || x >= MINE.width - MINE.edge) {
+        x = clamp(x, MINE.edge + 1, MINE.width - MINE.edge - 1);
+        dir = -dir;
+      }
+    }
+  }
+
+  // Gravel pockets: loose grit that reads as crumbs rather than a clean block.
+  for (let i = 0; i < 14; i += 1) {
+    const cx = MINE.edge + Math.floor(random() * (MINE.width - MINE.edge * 2));
+    const cy = SOIL_TOP + Math.floor(random() * MINE.soilMax);
+    const w = 1 + Math.floor(random() * 2);
+    const h = 1 + Math.floor(random() * 2);
+    for (let y = cy; y < cy + h; y += 1) {
+      for (let x = cx; x < cx + w; x += 1) {
+        if (world.get(x, y) === DIRT) world.set(x, y, GRAVEL);
+      }
+    }
+  }
+
+  // Roots: thin strands of old timber dropping from the crust, drifting sideways as they go.
+  for (let i = 0; i < 12; i += 1) {
+    let x = MINE.edge + Math.floor(random() * (MINE.width - MINE.edge * 2));
+    const length = 2 + Math.floor(random() * 4);
+    for (let step = 0; step < length; step += 1) {
+      const y = SOIL_TOP + step;
+      if (world.get(x, y) === DIRT) world.set(x, y, ROOT);
+      if (random() < 0.5) x = clamp(x + (random() < 0.5 ? -1 : 1), MINE.edge, MINE.width - MINE.edge - 1);
+    }
+  }
+}
+
+/**
+ * Flat sky over layered earth: a grass crust, three to five rows of soil chosen per column, then
+ * stone. Cobble seams and a timber headframe near the spawn give every block kind a place to be
+ * seen and taken, and the shallow ground is the cheap, fragile side of the mine.
  */
 function buildWorld(random) {
+  const soilDepth = new Uint8Array(MINE.width);
+  for (let x = 0; x < MINE.width; x += 1) {
+    soilDepth[x] = MINE.soilMin + Math.floor(random() * (MINE.soilMax - MINE.soilMin + 1));
+  }
+
   const world = createWorld(MINE.width, MINE.height, (x, y) => {
     if (y < MINE.surfaceRow) return AIR;
     if (y === MINE.surfaceRow) return GRASS;
-    if (y < MINE.surfaceRow + MINE.soilRows) return DIRT;
+    if (y <= MINE.surfaceRow + soilDepth[x]) return DIRT;
     return STONE;
   });
+
+  mixSoil(random, world);
 
   const firstGemRow = MINE.surfaceRow + ORE.minTier * AMBIENT.tierHeight;
   const lastGemRow = MINE.height - MINE.edge - 1;
@@ -56,7 +135,7 @@ function buildWorld(random) {
   }
 
   // Small clusters of cobble in the upper stone, so the rough stone look is met while digging.
-  const cobbleTop = MINE.surfaceRow + MINE.soilRows;
+  const cobbleTop = MINE.surfaceRow + MINE.soilMin + 1;
   for (let i = 0; i < 12; i += 1) {
     const cx = MINE.edge + Math.floor(random() * (MINE.width - MINE.edge * 2));
     const cy = cobbleTop + Math.floor(random() * 10);
@@ -101,10 +180,11 @@ export function createGame(random) {
     mode: MODE_TITLE,
     time: 0,
     blocksDug: 0,
+    lightSpent: 0, // sum of BLOCK_COST over every block dug; the lamp is charged this, not a count
     gems: 0,
     depth: 0,
     reason: '',
-    lamp: lampState({ blocksDug: 0, depth: 0, elapsed: 0 }),
+    lamp: lampState({ spent: 0, depth: 0, elapsed: 0 }),
     slots: [],
     selected: 0,
   };
@@ -160,6 +240,8 @@ export function createGame(random) {
     if (block === AIR) return;
     world.set(x, y, AIR);
     run.blocksDug += 1;
+    // Soil costs one light, stone three: the price comes from the block kind, never a flat rate.
+    run.lightSpent += BLOCK_COST[block] ?? DEFAULT_BLOCK_COST;
     if (block === GEM) run.gems += 1;
     else pocket(block); // dug blocks are carried, not erased
   }
@@ -208,10 +290,11 @@ export function createGame(random) {
     run.mode = MODE_TITLE;
     run.time = 0;
     run.blocksDug = 0;
+    run.lightSpent = 0;
     run.gems = 0;
     run.depth = 0;
     run.reason = '';
-    run.lamp = lampState({ blocksDug: 0, depth: 0, elapsed: 0 });
+    run.lamp = lampState({ spent: 0, depth: 0, elapsed: 0 });
     run.slots = emptySlots();
     run.selected = 0;
     updateCamera();
@@ -230,7 +313,7 @@ export function createGame(random) {
     const feet = player.body.y + PLAYER.height;
     const depth = Math.max(0, feet - MINE.surfaceRow);
     run.depth = depth;
-    run.lamp = lampState({ blocksDug: run.blocksDug, depth, elapsed: run.time });
+    run.lamp = lampState({ spent: run.lightSpent, depth, elapsed: run.time });
     if (run.lamp.out) {
       finish(MODE_LOST, DARK_REASON);
       return;

@@ -1,5 +1,6 @@
-// The lamp model, kept pure: given how many blocks have been dug, how deep the digger is and how
-// long the lamp has burned, it says how much light is left and whether that is critical or out.
+// The lamp model, kept pure: given the light already spent on digging, how deep the digger is and
+// how long the lamp has burned, it says how much light is left and whether that is critical or out.
+// The game adds each block's own BLOCK_COST to the spent total, so the model never guesses a price.
 // No timers and no state live here, so a screenshot scene and a live run compute the same answer.
 import { AMBIENT, LAMP } from './config.js';
 
@@ -19,14 +20,14 @@ export function darknessAt(depth) {
 }
 
 /**
- * The lamp after `blocksDug` blocks, at `depth` blocks down, `elapsed` seconds since it was lit.
- * Cost grows with the tier because deep rock is expensive to cut; the surface zone returns a small
- * bonus so climbing back is a real decision rather than just walking. Returns the level clamped to
- * 0..max, its 0..1 ratio, the tier, and the `critical`/`out` flags the HUD and loss check read.
+ * The lamp after `spent` light of digging, at `depth` blocks down, `elapsed` seconds since it was
+ * lit. The surface zone returns a small bonus so climbing back is a real decision rather than just
+ * walking. Returns the level clamped to 0..max, its 0..1 ratio, the tier, and the `critical`/`out`
+ * flags the HUD and loss check read.
  */
-export function lampState({ blocksDug, depth, elapsed }) {
+export function lampState({ spent, depth, elapsed }) {
   const tier = depthTier(depth);
-  const drained = Math.max(0, blocksDug) * (LAMP.drainPerBlock + tier * LAMP.drainPerTier);
+  const drained = Math.max(0, spent);
   const burned = Math.max(0, elapsed) * LAMP.burnPerSecond;
   const relief = Math.max(0, LAMP.surfaceZone - Math.max(0, depth)) * LAMP.surfaceBonusPerBlock;
   const level = clamp(LAMP.max - drained - burned + relief, 0, LAMP.max);

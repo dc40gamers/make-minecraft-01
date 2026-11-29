@@ -1,7 +1,24 @@
 // Canvas presentation only: it reads game state and never writes it. The camera is the game's
 // window, tiles are drawn relative to it, and the reason on a lost screen comes straight from the
 // run, so a cave-in and a dead lamp never look alike.
-import { AIR, COBBLE, DIRT, GEM, GRASS, LAMP, LAVA, ORE, PLANK, PLAYER, STONE, TILE, VIEW, WOOD } from './config.js';
+import {
+  AIR,
+  COBBLE,
+  DIRT,
+  GEM,
+  GRASS,
+  GRAVEL,
+  LAMP,
+  LAVA,
+  ORE,
+  PLANK,
+  PLAYER,
+  ROOT,
+  STONE,
+  TILE,
+  VIEW,
+  WOOD,
+} from './config.js';
 import {
   BURIED_REASON,
   DARK_REASON,
@@ -68,6 +85,43 @@ function paintGrass(g, variant) {
       put(g, x, y, GRASS_PALETTE[n < 0.28 ? 3 : n < 0.55 ? 1 : n < 0.82 ? 0 : 2]);
     }
     put(g, x, depth, '#3c2d1c');
+  }
+}
+
+/** Loose pebbles packed in a dark bed: round grit, each stone lit along its top-left edge. */
+function paintGravel(g, variant) {
+  const salt = 901 + variant * 19;
+  for (let y = 0; y < TEX; y += 1) {
+    for (let x = 0; x < TEX; x += 1) {
+      const n = clump(x, y, salt, 0.35);
+      put(g, x, y, n < 0.3 ? '#4f4a43' : GRAVEL_PALETTE[n < 0.6 ? 1 : n < 0.85 ? 0 : 2]);
+    }
+  }
+  for (let i = 0; i < 5; i += 1) {
+    const x = Math.floor(hash3(i, 0, salt + 41) * (TEX - 3));
+    const y = Math.floor(hash3(i, 1, salt + 41) * (TEX - 3));
+    const size = 2 + Math.floor(hash3(i, 2, salt + 41) * 2);
+    g.fillStyle = GRAVEL_PALETTE[Math.floor(hash3(i, 3, salt + 41) * GRAVEL_PALETTE.length)];
+    g.fillRect(x, y, size, size);
+    put(g, x, y, '#b8b0a1');
+    put(g, x, y + size - 1, '#4a453e');
+  }
+}
+
+/** Packed soil with old roots running through it: dark strands with a lighter core and small forks. */
+function paintRoot(g, variant) {
+  paintDirt(g, variant);
+  const salt = 1001 + variant * 23;
+  for (let i = 0; i < 3; i += 1) {
+    let x = 1 + Math.floor(hash3(i, 0, salt) * (TEX - 3));
+    for (let y = 0; y < TEX; y += 1) {
+      put(g, x, y, '#3a2a19');
+      put(g, x + 1, y, '#5b4126');
+      if (hash3(x, y, salt) > 0.72) {
+        x = Math.min(TEX - 3, Math.max(1, x + (hash3(x, y, salt + 3) < 0.5 ? -1 : 1)));
+      }
+      if (y % 5 === 2) put(g, x + 2, y, '#3a2a19'); // a short side twig
+    }
   }
 }
 
@@ -179,6 +233,8 @@ function paintUnknown(g) {
 const PAINTERS = {
   [DIRT]: paintDirt,
   [GRASS]: paintGrass,
+  [GRAVEL]: paintGravel,
+  [ROOT]: paintRoot,
   [STONE]: paintStone,
   [COBBLE]: paintCobble,
   [WOOD]: paintWood,
