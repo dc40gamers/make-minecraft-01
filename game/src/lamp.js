@@ -1,7 +1,11 @@
-// The lamp model, kept pure: given how much has been dug, how deep the digger is and how long the
-// lamp has burned, it says how much light is left and whether that counts as critical or out.
-// No timers and no state live here; the game passes its own counters every call.
+// The lamp model, kept pure: given how many blocks have been dug, how deep the digger is and how
+// long the lamp has burned, it says how much light is left and whether that is critical or out.
+// No timers and no state live here, so a screenshot scene and a live run compute the same answer.
 import { AMBIENT, LAMP } from './config.js';
+
+function clamp(value, low, high) {
+  return Math.min(high, Math.max(low, value));
+}
 
 /** The depth tier at `depth` blocks below the surface, clamped to the deepest tier configured. */
 export function depthTier(depth) {
@@ -9,21 +13,22 @@ export function depthTier(depth) {
   return Math.min(tier, AMBIENT.darkness.length - 1);
 }
 
-function clamp(value, low, high) {
-  return Math.min(high, Math.max(low, value));
+/** How dark the rock is at `depth`, from AMBIENT; 0..1, kept beside the lamp so both use one tier. */
+export function darknessAt(depth) {
+  return AMBIENT.darkness[depthTier(depth)];
 }
 
 /**
  * The lamp after `blocksDug` blocks, at `depth` blocks down, `elapsed` seconds since it was lit.
- * Deeper tiers make every dug block cost more, while the shallow surface zone returns the small
- * bonus that makes climbing back feel like fresh air. Returns a level clamped to 0..max, its
- * 0..1 ratio, the depth tier, and the `critical`/`out` markers the HUD reads.
+ * Cost grows with the tier because deep rock is expensive to cut; the surface zone returns a small
+ * bonus so climbing back is a real decision rather than just walking. Returns the level clamped to
+ * 0..max, its 0..1 ratio, the tier, and the `critical`/`out` flags the HUD and loss check read.
  */
 export function lampState({ blocksDug, depth, elapsed }) {
   const tier = depthTier(depth);
-  const drained = blocksDug * (LAMP.drainPerBlock + tier * LAMP.drainPerTier);
-  const burned = elapsed * LAMP.burnPerSecond;
-  const relief = Math.max(0, LAMP.surfaceZone - depth) * LAMP.surfaceBonusPerBlock;
+  const drained = Math.max(0, blocksDug) * (LAMP.drainPerBlock + tier * LAMP.drainPerTier);
+  const burned = Math.max(0, elapsed) * LAMP.burnPerSecond;
+  const relief = Math.max(0, LAMP.surfaceZone - Math.max(0, depth)) * LAMP.surfaceBonusPerBlock;
   const level = clamp(LAMP.max - drained - burned + relief, 0, LAMP.max);
   const ratio = level / LAMP.max;
   return {

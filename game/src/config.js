@@ -1,5 +1,6 @@
-// One place for every number the mine needs, so the light, roof and world modules cannot drift apart.
-// Blocks are plain integers in a Uint8Array grid; AIR is the only empty cell.
+// Every number the mine is tuned by, in one file, so the lamp, the roof and the world cannot drift
+// apart. Depth is counted in blocks below the surface and grouped into tiers; a tier is an index
+// into the LAMP/AMBIENT/ROOF arrays, clamped so the deepest gallery reuses the last entry.
 
 export const STEP = 1 / 60;
 export const VIEW = { width: 960, height: 540 };
@@ -22,32 +23,36 @@ export const PLAYER = {
   reach: 5,
 };
 
-// The lamp is the only light down here: digging burns it, the dark burns it, and climbing back
-// toward fresh air gives some back. `max` is what a full lamp holds at the surface.
+// The lamp is the only light source. Digging spends it, the flame itself spends it slowly, and the
+// shallow surface zone gives a little back so that climbing out reads as relief. Deeper tiers make
+// every dug block cost more, which is what turns depth into a budget rather than a distance.
 export const LAMP = {
   max: 100,
-  drainPerBlock: 3,       // light spent by one block at the first depth tier
-  drainPerTier: 2,        // extra cost for every tier deeper, since the rock is hungrier
-  burnPerSecond: 0.5,     // the flame itself, so standing still is not free
-  surfaceZone: 12,        // blocks below the surface that still breathe; climbing into them helps
-  surfaceBonusPerBlock: 1.5,
-  criticalRatio: 0.25,    // at or below this share of max the lamp is critical
+  drainPerBlock: 3, // light spent by one block in the first tier
+  drainPerTier: 2, // extra cost per tier deeper: the rock is hungrier down there
+  burnPerSecond: 0.5, // the flame burns even when nothing is being dug
+  surfaceZone: 12, // blocks below the surface that still breathe
+  surfaceBonusPerBlock: 1.5, // light returned per block of that zone the digger is standing in
+  criticalRatio: 0.25, // at or below this share of max the HUD warns
 };
 
-// How much of the lamp's light the rock swallows at each depth tier; index = depth tier.
+// How much light the rock swallows at each tier; index = depth tier. The renderer darkens by this,
+// and the lamp model uses the same tier so light and darkness always agree.
 export const AMBIENT = {
-  tierHeight: 12,
+  tierHeight: 12, // blocks per depth tier
   darkness: [0.12, 0.3, 0.48, 0.66],
 };
 
-// Gems are the win condition: carry this many to the surface before the lamp dies.
+// Gems are the win condition: carry this many back to the surface before the lamp dies. Keeping the
+// first tier gem-free forces the trip to go down instead of farming the safe layer.
 export const ORE = {
   target: 6,
-  minTier: 1,             // no gems in the first tier, so the trip always goes down
+  minTier: 1,
 };
 
-// A roof cell holds less as it gets deeper, and gives way at a share of its strength.
-// `stressPerGap` is the load each empty cell directly below adds; `maxGaps` bounds the count.
+// A roof cell bears less the deeper it sits and gives way at a share of its strength. Each empty
+// cell directly below adds `stressPerGap`, so a tall cave pushes harder on its ceiling than a low
+// one; `maxGaps` caps the count so one shaft cannot make the stress unbounded.
 export const ROOF = {
   strength: [14, 12, 10, 8],
   collapseAt: [0.8, 0.72, 0.64, 0.56],

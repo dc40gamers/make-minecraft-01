@@ -1,58 +1,58 @@
-# Pocket Quarry — project knowledge
+# Project knowledge
 
-A no-build, no-dependency browser voxel/block sandbox game entered in make.fun's "Make Minecraft (with a twist!)"
-bounty. The whole game is static files under `game/`, served by a tiny Node static server. There is no
-`package.json`, no bundler and no install step: Node 22 runs the TypeScript files as-is (erasable syntax only).
+A browser block/voxel sandbox game entered in make.fun's "Make Minecraft (with a twist!)" bounty.
+The game is static files under `game/` (HTML + ES modules on a canvas), served by a tiny Node static
+server. No `package.json`, no bundler, no install step, no network requests: Node 22 runs the
+TypeScript tooling as-is (erasable syntax only).
 
-Read `AGENT.md` first: it holds the bounty's rules and the hand-in procedure, and those rules govern this repo.
-In short — sessions must be recorded, run in Freebuff with `CODEBUFF_TRACE=1`, and the game must be an original
-remix (own name, blocks, art, sounds; nothing taken from Minecraft).
+**Read `AGENT.md` first.** It holds the bounty's rules (recorded Freebuff-only session, original
+remix with its own name/blocks/art/sounds, nothing from Minecraft) and the submission procedure;
+those rules govern this repo.
 
 ## Layout
 
-- `game/index.html` — the only required page; a full-window `<canvas id="game">` and a module script.
-- `game/src/main.js` — boot, fixed-timestep loop, title/play/paused/won/lost modes, `?seed=` and `?shot=`.
-- `game/src/player.js` — the player box: movement, per-axis collision, reach/overlap tests.
-- `game/src/input.js` — keyboard/mouse; held state plus one-shot action bit flags.
-- `game/src/random.js` — seeded mulberry32 PRNG (same seed ⇒ same world, for repeatable screenshots).
-- `main.js` also imports `game/src/config.js`, `game.js`, `render.js` and `shots.js`.
-  **These files are currently missing from the repo**, so the game does not load as committed.
-- `screenshots/` — the hand-in images (`1-start.jpg` is the cover); 3–4 real renders required.
-- `shots.json` — the `?shot=…&seed=…` scene each screenshot came from.
-- `serve.ts` — development static server for `game/` (Node standard library only).
-- `vendor/makefun-game.ts` — make.fun's dossier builder; **keep unchanged**.
-- `AGENT.md` — bounty brief, rules and submission steps.
+- `game/index.html` — the only required page: a full-window `<canvas id="game">` plus a module script.
+- `game/src/` — the game, one clear job per module. Current committed modules:
+  - `main.js` — boot, fixed 1/60 s loop, title/play/paused/won/lost modes, `?seed=` and `?shot=`.
+  - `player.js` — player box: movement, per-axis collision, reach and overlap tests.
+  - `input.js` — keyboard/mouse; held state plus one-shot action bit flags.
+  - `random.js` — seeded mulberry32 PRNG (same seed ⇒ same world, for repeatable screenshots).
+- `screenshots/` — hand-in images, 3–4 real renders, first by name is the cover.
+- `shots.json` — the `?shot=…&seed=…` scene each screenshot was taken from.
+- `serve.ts` — dev static server for `game/`, Node standard library only.
+- `main.ts` — hand-in script: copies `game/` and `screenshots/` to the output dir and writes `dossier.json`.
+- `vendor/makefun-game.ts` — make.fun's dossier builder; **keep unchanged** (its output must match the
+  scorer's byte for byte).
 - `.makefun/owner.json` — reward wallet id.
 
-`README.md` and `main.ts` exist in `HEAD` but are currently deleted in the working tree. `main.ts` is the
-hand-in script that copies `game/` and `screenshots/` to the output directory and writes `dossier.json`.
+Working-tree note: `README.md` and `main.ts` exist in `HEAD` but are currently deleted, and the
+game is being rebuilt round by round: `config.js`, `lamp.js` and `world.js` are back, while
+`game.js`, `render.js`, `roof.js` and `shots.js` are still missing, so `game/src/main.js` does not
+load yet. Run `git status` before assuming a file exists.
 
 ## Commands
 
 ```bash
-node serve.ts              # play at http://localhost:8080 (optionally --port N)
-node --check game/src/main.js   # syntax check a single module
+node serve.ts                    # play at http://localhost:8080 (--port N for another port)
+node --check game/src/main.js    # syntax-check one module
+mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts   # hand-in; writes out/dossier.json
 ```
 
-Hand-in (once `main.ts` is restored):
-
-```bash
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts   # writes out/dossier.json
-```
-
-There is no test suite, linter or build. Verify by loading the game in a desktop browser.
+There is no test suite, linter or build. Verify by playing in a desktop browser and checking
+`window.__shotReady` scenes via the `?shot=` URLs.
 
 ## Conventions & gotchas
 
-- **ES modules only**, relative `./` specifiers, no network requests, no libraries unless vendored as
-  `game/vendor/*.min.js` (a `.min.js` under `vendor/` is classified as vendored, not source).
-- One clear job per file, named for what it does: the judge reads the dossier's file names and declarations.
-- Simulation runs in fixed 1/60 s steps (`STEP`); render separately. Input is read per frame and consumed once.
-- `?seed=N` fixes the world; `?shot=start|play|end&seed=N` stages a scene, paints twice, sets
-  `window.__shotReady` — this is how screenshots are reproduced, so a scene change must update `shots.json`.
-- Dossier limits: `index.html` ≤ 1 MiB; source text cap ~160 KiB; `game/` ≤ 993 entries and ~48 MiB;
-  screenshots 3–4, ≤ 256 KiB each, JPEG/PNG only. Paths ≤ 1000 bytes.
-- `buildDossier` output must be byte-identical to what the scorer produces; do not hand-edit `dossier.json`.
-- Best win time is stored in `localStorage` (`BEST_KEY`); storage errors are swallowed on purpose.
-- Build in rounds and revise files across multiple messages — the transcript gate expects revisions.
-- Do not use `/new` in a running Freebuff session, and do not start work before recording is running.
+- ES modules only, relative `./` specifiers. Any library goes under `game/vendor/` as its `*.min.js`
+  build (files under a `vendor/` dir or named `*.min.js` are classified "vendored", not "source").
+- Name files for their one job and keep declarations clear: the judge's outline lists file names and
+  declarations.
+- Simulation runs in fixed `STEP` (1/60 s) steps; rendering is separate. Input is read per frame and
+  consumed once (`takeActions`, `takeClicks`, `takeSlot`).
+- `?seed=N` fixes the world. `?shot=start|play|end&seed=N` stages a scene, paints twice and sets
+  `window.__shotReady`; screenshots are reproduced this way, so change `shots.json` when a scene changes.
+- Dossier limits: `index.html` ≤ 1 MiB, source text cap ~160 KiB, `game/` ≤ 993 entries and ~48 MiB,
+  screenshots 3–4 at ≤ 256 KiB each (JPEG/PNG), paths ≤ 1000 bytes. Never hand-edit `dossier.json`.
+- Build in rounds: write, run the game, then revise. Files should evolve across messages.
+- Do not start work before the recording is running, and never use `/new` inside a running Freebuff
+  session (such a chat cannot be shown to be Freebuff).

@@ -1,17 +1,18 @@
-// The mine grid and the queries the game asks of it. Cells are integers in a flat Uint8Array;
-// anything that is not AIR is solid. The two roof queries are the twist's weak-point model:
-// strength comes from how deep the cell sits, stress comes from the empty space hanging below it.
+// The mine grid and the queries the game asks of it. Cells are integers in one flat Uint8Array, so
+// the whole mine is a single allocation that can be copied for a restart. Anything that is not AIR
+// is solid. The two roof queries are the twist's weak-point model: strength comes from the row's
+// depth tier, stress comes from the empty space hanging directly below a cell.
 import { AIR, AMBIENT, ROOF } from './config.js';
 
-/** The roof tier for a row: deeper rows are weaker and collapse at a lower share of strength. */
+/** The roof tier for a row: deeper rows are weaker and give way at a lower share of strength. */
 function tierAt(y) {
   const tier = Math.floor(Math.max(0, y) / AMBIENT.tierHeight);
   return Math.min(tier, ROOF.strength.length - 1);
 }
 
 /**
- * Make a `width` x `height` grid. `fill` is either one block id or a function of (x, y); the game
- * will build the cave with the latter, while tests and screenshot scenes can fill it flat.
+ * Make a `width` x `height` grid. `fill` is a block id or a function of (x, y); the game builds its
+ * cave with the function, while screenshot scenes and checks can fill a flat layer in one call.
  */
 export function createWorld(width, height, fill = AIR) {
   const cells = new Uint8Array(width * height);
@@ -21,6 +22,7 @@ export function createWorld(width, height, fill = AIR) {
     cells.fill(fill);
   }
 
+  /** Read a cell; outside the grid is air above and solid rock on the other three edges. */
   function get(x, y) {
     if (x < 0 || x >= width || y < 0 || y >= height) return AIR;
     return cells[y * width + x];
@@ -31,7 +33,7 @@ export function createWorld(width, height, fill = AIR) {
     cells[y * width + x] = block;
   }
 
-  /** Open sky above the mine, solid rock on every other edge: the digger cannot leave the grid. */
+  /** Collision test: open sky above the mine, solid rock on every other edge. */
   function solid(x, y) {
     if (y < 0) return false;
     if (x < 0 || x >= width || y >= height) return true;
@@ -44,7 +46,7 @@ export function createWorld(width, height, fill = AIR) {
     return height;
   }
 
-  /** A copy of the grid, so a run can be restarted from the same untouched mine. */
+  /** A copy of the grid, so a run restarts from the same untouched mine. */
   function snapshot() {
     return cells.slice();
   }
@@ -54,7 +56,7 @@ export function createWorld(width, height, fill = AIR) {
   }
 
   /**
-   * The load a roof cell at (x, y) can bear. Only solid cells are roof; the deeper tier it sits in,
+   * The load a roof cell at (x, y) can bear. Only solid cells are roof; the deeper the row's tier,
    * the less it holds, which is what makes the lower galleries the dangerous ones.
    */
   function roofStrengthAt(x, y) {
@@ -63,9 +65,9 @@ export function createWorld(width, height, fill = AIR) {
   }
 
   /**
-   * The load hanging under a roof cell: each empty cell directly beneath it until the next solid
-   * cell adds `stressPerGap`, so a tall open cave pushes harder on its ceiling than a low one.
-   * The count is capped so one shaft through the whole map cannot make the stress unbounded.
+   * The load hanging under a roof cell: every empty cell in the column below it, up to the next
+   * solid cell, adds `stressPerGap`. Counting downward rather than the whole column means a sealed
+   * pocket does not add load, and the cap keeps a full-height shaft from making stress unbounded.
    */
   function stressAt(x, y) {
     if (!solid(x, y)) return 0;
