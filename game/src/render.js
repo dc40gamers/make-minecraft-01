@@ -1,7 +1,7 @@
 // Canvas presentation only: it reads game state and never writes it. The camera is the game's
 // window, tiles are drawn relative to it, and the reason on a lost screen comes straight from the
 // run, so a cave-in and a dead lamp never look alike.
-import { AIR, DIRT, GEM, LAMP, LAVA, ORE, PLAYER, STONE, TILE, VIEW } from './config.js';
+import { AIR, COBBLE, DIRT, GEM, GRASS, LAMP, LAVA, ORE, PLANK, PLAYER, STONE, TILE, VIEW, WOOD } from './config.js';
 import {
   BURIED_REASON,
   DARK_REASON,
@@ -13,10 +13,178 @@ import {
 } from './game.js';
 import { roofRatioAt } from './roof.js';
 
-const BLOCK_COLORS = {
-  [STONE]: '#343744',
-  [DIRT]: '#5d4433',
-  [LAVA]: '#b8481f',
+// Every block is a 16x16 pixel texture painted once, then scaled onto a tile. Four fixed variants
+// per kind are chosen per cell by a hash of its coordinates, so rock varies without ever flickering
+// and no two neighbouring cells repeat the same pattern too often.
+const TEX = 16;
+const TEX_VARIANTS = 4;
+
+const DIRT_PALETTE = ['#79553a', '#966c4a', '#b9855c', '#593d29'];
+const GRAVEL_PALETTE = ['#8b847a', '#6f6a61', '#a49c8e'];
+const STONE_PALETTE = ['#7f7f7f', '#747474', '#8f8f8f', '#686868'];
+const GRASS_PALETTE = ['#5c7d3a', '#49672c', '#6f914a', '#3b5424'];
+const COBBLE_PALETTE = ['#8b8b85', '#777771', '#9c9c95', '#666660'];
+const WOOD_PALETTE = ['#75512c', '#634426', '#86603a', '#553a22'];
+const PLANK_PALETTE = ['#a9814f', '#95703f', '#b98f5e', '#805d33'];
+const LAVA_PALETTE = ['#6d2109', '#a63d13', '#d75f1b', '#f29a35'];
+
+function put(g, x, y, color) {
+  g.fillStyle = color;
+  g.fillRect(x, y, 1, 1);
+}
+
+/** Broad blotches with a little per-pixel grain on top, so soil lumps instead of fizzing. */
+function clump(x, y, salt, grain = 0.62) {
+  return hash3(x >> 1, y >> 1, salt) * grain + hash3(x, y, salt + 1) * (1 - grain);
+}
+
+function paintDirt(g, variant) {
+  const salt = 101 + variant * 17;
+  for (let y = 0; y < TEX; y += 1) {
+    for (let x = 0; x < TEX; x += 1) {
+      const n = clump(x, y, salt);
+      put(g, x, y, DIRT_PALETTE[n < 0.2 ? 0 : n < 0.5 ? 1 : n < 0.76 ? 2 : 3]);
+    }
+  }
+  // Grey gravel grit: the soil is the most chaotic surface in the mine, never flat brown.
+  for (let i = 0; i < 4; i += 1) {
+    const x = Math.floor(hash3(i, 0, salt + 31) * TEX);
+    const y = Math.floor(hash3(i, 1, salt + 31) * TEX);
+    const size = 1 + Math.floor(hash3(i, 2, salt + 31) * 2);
+    const color = GRAVEL_PALETTE[Math.floor(hash3(i, 3, salt + 31) * GRAVEL_PALETTE.length)];
+    for (let dy = 0; dy <= size; dy += 1) {
+      for (let dx = 0; dx <= size; dx += 1) put(g, (x + dx) % TEX, (y + dy) % TEX, color);
+    }
+  }
+}
+
+/** Soil with a grass crust that drips to an uneven depth, plus a dark shadow row beneath it. */
+function paintGrass(g, variant) {
+  paintDirt(g, variant);
+  for (let x = 0; x < TEX; x += 1) {
+    const depth = 3 + Math.floor(hash3(x, 0, 701 + variant) * 3);
+    for (let y = 0; y < depth; y += 1) {
+      const n = hash3(x, y, 711 + variant);
+      put(g, x, y, GRASS_PALETTE[n < 0.28 ? 3 : n < 0.55 ? 1 : n < 0.82 ? 0 : 2]);
+    }
+    put(g, x, depth, '#3c2d1c');
+  }
+}
+
+function paintStone(g, variant) {
+  const salt = 201 + variant * 13;
+  for (let y = 0; y < TEX; y += 1) {
+    for (let x = 0; x < TEX; x += 1) {
+      const n = clump(x, y, salt, 0.5);
+      put(g, x, y, STONE_PALETTE[n < 0.22 ? 2 : n < 0.5 ? 0 : n < 0.78 ? 1 : 3]);
+    }
+  }
+  // Faint horizontal bedding lines, too soft to read as a tile border.
+  g.fillStyle = 'rgba(24, 24, 24, 0.16)';
+  g.fillRect(0, 5, TEX, 1);
+  g.fillRect(0, 12, TEX, 1);
+}
+
+/** 2-4 px stone lumps in black mortar, each lit along its top and left edge. */
+function paintCobble(g, variant) {
+  g.fillStyle = '#1b1815';
+  g.fillRect(0, 0, TEX, TEX);
+  for (let gy = 0; gy < 4; gy += 1) {
+    for (let gx = 0; gx < 4; gx += 1) {
+      const w = 2 + Math.floor(hash3(gx, gy, 401 + variant) * 3);
+      const h = 2 + Math.floor(hash3(gx, gy, 411 + variant) * 3);
+      const x = gx * 4 + Math.floor(hash3(gx, gy, 421 + variant) * 2);
+      const y = gy * 4 + Math.floor(hash3(gx, gy, 431 + variant) * 2);
+      const base = COBBLE_PALETTE[Math.floor(hash3(gx, gy, 441 + variant) * COBBLE_PALETTE.length)];
+      g.fillStyle = base;
+      g.fillRect(x, y, w, h);
+      g.fillStyle = '#a3a39b';
+      g.fillRect(x, y, w, 1);
+      g.fillRect(x, y, 1, h);
+      g.fillStyle = '#55554f';
+      g.fillRect(x, y + h - 1, w, 1);
+      g.fillRect(x + w - 1, y, 1, h);
+    }
+  }
+}
+
+function paintWood(g, variant) {
+  for (let x = 0; x < TEX; x += 1) {
+    const base = WOOD_PALETTE[Math.floor(hash3(x, 0, 501 + variant) * WOOD_PALETTE.length)];
+    for (let y = 0; y < TEX; y += 1) {
+      const n = hash3(x, y, 511 + variant);
+      put(g, x, y, n > 0.9 ? WOOD_PALETTE[3] : n < 0.06 ? WOOD_PALETTE[2] : base);
+    }
+  }
+  for (let i = 0; i < 2; i += 1) {
+    const x = 2 + Math.floor(hash3(i, 0, 521 + variant) * 12);
+    const y = 2 + Math.floor(hash3(i, 1, 521 + variant) * 12);
+    put(g, x, y, '#402a16');
+    put(g, x + 1, y, '#5a3c21');
+    put(g, x, y + 1, '#5a3c21');
+  }
+}
+
+/** Four horizontal boards, each with a dark mortar row and the odd vertical seam. */
+function paintPlank(g, variant) {
+  for (let board = 0; board < 4; board += 1) {
+    const top = board * 4;
+    const base = PLANK_PALETTE[Math.floor(hash3(board, 0, 601 + variant) * PLANK_PALETTE.length)];
+    for (let y = top; y < top + 3; y += 1) {
+      for (let x = 0; x < TEX; x += 1) {
+        const n = hash3(x, y, 611 + variant * 7);
+        put(g, x, y, n > 0.9 ? PLANK_PALETTE[3] : n < 0.08 ? PLANK_PALETTE[2] : base);
+      }
+    }
+    g.fillStyle = '#4a3218';
+    g.fillRect(0, top + 3, TEX, 1);
+    if (hash3(board, 1, 621 + variant) > 0.45) {
+      const seam = 2 + Math.floor(hash3(board, 2, 621 + variant) * 12);
+      g.fillStyle = '#513619';
+      g.fillRect(seam, top, 1, 3);
+    }
+  }
+}
+
+function paintLava(g, variant) {
+  const salt = 801 + variant * 11;
+  for (let y = 0; y < TEX; y += 1) {
+    for (let x = 0; x < TEX; x += 1) {
+      const n = clump(x, y, salt, 0.55);
+      put(g, x, y, LAVA_PALETTE[n < 0.2 ? 0 : n < 0.5 ? 1 : n < 0.8 ? 2 : 3]);
+    }
+  }
+}
+
+/** A pale crystal embedded in rough stone, lit from its top-left. */
+function paintGem(g, variant) {
+  paintStone(g, variant);
+  for (let y = 0; y < TEX; y += 1) {
+    for (let x = 0; x < TEX; x += 1) {
+      const dx = x - 7.5;
+      const dy = y - 7.5;
+      const distance = Math.abs(dx) + Math.abs(dy);
+      if (distance > 5.4) continue;
+      const color = distance > 3.6 ? '#2fae98' : dx < -0.5 || dy < -0.5 ? '#b7fff1' : '#63f5d6';
+      put(g, x, y, color);
+    }
+  }
+}
+
+function paintUnknown(g) {
+  g.fillStyle = '#2a2c36';
+  g.fillRect(0, 0, TEX, TEX);
+}
+
+const PAINTERS = {
+  [DIRT]: paintDirt,
+  [GRASS]: paintGrass,
+  [STONE]: paintStone,
+  [COBBLE]: paintCobble,
+  [WOOD]: paintWood,
+  [PLANK]: paintPlank,
+  [LAVA]: paintLava,
+  [GEM]: paintGem,
 };
 
 const CRACK_START = 0.5; // share of the collapse limit where the first crack shows
@@ -24,6 +192,9 @@ const CRACK_FULL = 1; // at this share the cell is drawn fully cracked
 const HUD_MARGIN = 8;
 const HUD_WIDTH = 248;
 const HUD_HEIGHT = 82;
+const HOTBAR_SLOT = 46;
+const HOTBAR_GAP = 6;
+const HOTBAR_BOTTOM = 12;
 const SCORE_PER_GEM = 100;
 const SCORE_PER_BLOCK = 5;
 
@@ -59,6 +230,28 @@ export function createRenderer(canvas) {
   const ctx = canvas.getContext('2d');
   canvas.width = VIEW.width;
   canvas.height = VIEW.height;
+  ctx.imageSmoothingEnabled = false; // keep the 16x16 pixels square when scaled onto a tile
+
+  const textures = new Map();
+
+  /** Paint (once) and cache a texture variant; a tile draws the same pattern every frame. */
+  function textureFor(kind, variant) {
+    const key = `${kind}:${variant}`;
+    let texture = textures.get(key);
+    if (texture) return texture;
+    texture = document.createElement('canvas');
+    texture.width = TEX;
+    texture.height = TEX;
+    const paint = PAINTERS[kind] ?? paintUnknown;
+    paint(texture.getContext('2d'), variant);
+    textures.set(key, texture);
+    return texture;
+  }
+
+  /** The variant a cell uses, fixed by its world coordinates so the pattern never flickers. */
+  function variantAt(wx, wy) {
+    return Math.floor(hash3(wx, wy, 977) * TEX_VARIANTS) % TEX_VARIANTS;
+  }
 
   function label(text, x, y, size, color, align = 'center') {
     ctx.font = `bold ${size}px ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -68,30 +261,13 @@ export function createRenderer(canvas) {
     ctx.fillText(text, x, y);
   }
 
-  function drawBlock(block, px, py) {
-    if (block === GEM) {
-      ctx.fillStyle = BLOCK_COLORS[STONE];
-      ctx.fillRect(px, py, TILE, TILE);
-      const cx = px + TILE / 2;
-      const cy = py + TILE / 2;
-      const r = TILE * 0.3;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - r);
-      ctx.lineTo(cx + r, cy);
-      ctx.lineTo(cx, cy + r);
-      ctx.lineTo(cx - r, cy);
-      ctx.closePath();
-      ctx.fillStyle = '#63f5d6';
-      ctx.fill();
-      ctx.strokeStyle = '#b7fff1';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      return;
-    }
-    ctx.fillStyle = BLOCK_COLORS[block] ?? '#2a2c36';
-    ctx.fillRect(px, py, TILE, TILE);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
-    ctx.fillRect(px, py, TILE, 2);
+  function drawBlock(block, px, py, wx, wy) {
+    ctx.drawImage(textureFor(block, variantAt(wx, wy)), px, py, TILE, TILE);
+  }
+
+  /** A block icon at an arbitrary size, for the hotbar; the same cached texture as the world. */
+  function drawIcon(block, px, py, size, variant) {
+    ctx.drawImage(textureFor(block, variant), px, py, size, size);
   }
 
   /**
@@ -147,7 +323,7 @@ export function createRenderer(canvas) {
         if (block === AIR) continue;
         const px = Math.round((x - camera.x) * TILE);
         const py = Math.round((y - camera.y) * TILE);
-        drawBlock(block, px, py);
+        drawBlock(block, px, py, x, y);
 
         const ratio = roofRatioAt(world, x, y);
         if (ratio > worst) worst = ratio;
@@ -166,7 +342,7 @@ export function createRenderer(canvas) {
     for (const fall of game.falls) {
       const px = Math.round((fall.x - game.camera.x) * TILE);
       const py = Math.round((fall.y - game.camera.y) * TILE);
-      drawBlock(fall.block, px, py);
+      drawBlock(fall.block, px, py, fall.x, fall.y);
       ctx.strokeStyle = 'rgba(255, 190, 120, 0.85)';
       ctx.lineWidth = 1;
       ctx.strokeRect(px + 1, py + 1, TILE - 2, TILE - 2);
@@ -276,6 +452,34 @@ export function createRenderer(canvas) {
       roofRisk >= 0.75 ? '#ff5d4d' : '#9aa3b8',
       'left',
     );
+  }
+
+  /** Five stacks along the bottom: the block itself, its count, and which stack is selected. */
+  function drawHotbar(game) {
+    if (game.run.mode !== MODE_PLAY) return;
+    const slots = game.run.slots;
+    const width = slots.length * HOTBAR_SLOT + (slots.length - 1) * HOTBAR_GAP;
+    const x0 = Math.round((VIEW.width - width) / 2);
+    const y = VIEW.height - HOTBAR_SLOT - HOTBAR_BOTTOM;
+    for (let i = 0; i < slots.length; i += 1) {
+      const x = x0 + i * (HOTBAR_SLOT + HOTBAR_GAP);
+      const selected = i === game.run.selected;
+      ctx.fillStyle = selected ? 'rgba(26, 19, 11, 0.9)' : 'rgba(4, 6, 10, 0.72)';
+      ctx.fillRect(x, y, HOTBAR_SLOT, HOTBAR_SLOT);
+      ctx.strokeStyle = selected ? '#f2c14e' : 'rgba(255, 255, 255, 0.13)';
+      ctx.lineWidth = selected ? 2 : 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, HOTBAR_SLOT - 1, HOTBAR_SLOT - 1);
+
+      const slot = slots[i];
+      if (slot.kind !== AIR && slot.count > 0) {
+        const pad = 6;
+        drawIcon(slot.kind, x + pad, y + pad, HOTBAR_SLOT - pad * 2, i % TEX_VARIANTS);
+        // Dark shadow under the count keeps it legible over any texture.
+        label(String(slot.count), x + HOTBAR_SLOT - 4, y + HOTBAR_SLOT - 8, 11, '#120d07', 'right');
+        label(String(slot.count), x + HOTBAR_SLOT - 5, y + HOTBAR_SLOT - 9, 11, '#f3efe6', 'right');
+      }
+      label(String(i + 1), x + 4, y + 8, 9, 'rgba(255, 255, 255, 0.4)', 'left');
+    }
   }
 
   function drawBuriedIcon(cx, cy) {
@@ -396,8 +600,8 @@ export function createRenderer(canvas) {
 
   function draw(game, mouse, best) {
     const gradient = ctx.createLinearGradient(0, 0, 0, VIEW.height);
-    gradient.addColorStop(0, '#0b0d15');
-    gradient.addColorStop(1, '#040509');
+    gradient.addColorStop(0, '#15110c');
+    gradient.addColorStop(1, '#070604');
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, VIEW.width, VIEW.height);
 
@@ -406,6 +610,7 @@ export function createRenderer(canvas) {
     drawFalls(game);
     drawPlayer(game);
     drawHud(game, roofRisk);
+    drawHotbar(game);
     drawOverlay(game, best);
   }
 

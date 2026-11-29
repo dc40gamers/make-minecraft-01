@@ -1,5 +1,5 @@
 // Keyboard and mouse. Held keys walk and jump; the mouse aims at a cell; left click digs and right
-// click places; 1 to 3 pick the block. One-shot presses (start, pause, restart) are queued as bit
+// click places; 1 to 5 pick a pocket slot. One-shot presses (start, pause, restart) are queued as bit
 // flags and taken once by the loop.
 
 export const ACTION_CONFIRM = 1;
@@ -14,7 +14,7 @@ export function createInput(canvas, view) {
   window.addEventListener('keydown', (event) => {
     if (['Space', 'Enter'].includes(event.code) && !event.repeat) actions |= ACTION_CONFIRM;
     if (['KeyP', 'Escape'].includes(event.code) && !event.repeat) actions |= ACTION_PAUSE;
-    if (/^Digit[1-3]$/.test(event.code)) slot = Number(event.code.slice(5)) - 1;
+    if (/^Digit[1-5]$/.test(event.code)) slot = Number(event.code.slice(5)) - 1;
     held.add(event.code);
     if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault();
   });

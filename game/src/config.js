@@ -13,6 +13,17 @@ export const STONE = 1;
 export const DIRT = 2;
 export const LAVA = 3;
 export const GEM = 4;
+export const GRASS = 5;
+export const COBBLE = 6;
+export const WOOD = 7;
+export const PLANK = 8;
+
+// The pocket: five stacks the digger carries. Same-kind blocks share a stack up to `stack`, then
+// spill into the next free slot; an empty slot has kind AIR and count 0.
+export const POCKET = {
+  size: 5,
+  stack: 64,
+};
 
 export const PLAYER = {
   width: 0.8,

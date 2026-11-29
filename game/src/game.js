@@ -2,7 +2,7 @@
 // the roof is checked every fixed step, and the run ends with exactly one readable reason.
 // Rendering and input only read this state or call into it, so a seed plus the same inputs always
 // replay the same run.
-import { AIR, AMBIENT, DIRT, GEM, ORE, PLAYER, STONE, TILE, VIEW } from './config.js';
+import { AIR, AMBIENT, COBBLE, DIRT, GEM, GRASS, ORE, PLANK, PLAYER, POCKET, STONE, TILE, VIEW, WOOD } from './config.js';
 import { lampState } from './lamp.js';
 import { createPlayer } from './player.js';
 import { collapseRoof } from './roof.js';
@@ -32,10 +32,14 @@ function clamp(value, low, high) {
   return Math.min(high, Math.max(low, value));
 }
 
-/** Flat sky over layered rock, with the target gems hidden below the first depth tier. */
+/**
+ * Flat sky over layered earth: a grass crust, a band of soil, then stone. Cobble pockets and a
+ * timber headframe near the spawn give every block kind a place to be seen and taken.
+ */
 function buildWorld(random) {
   const world = createWorld(MINE.width, MINE.height, (x, y) => {
     if (y < MINE.surfaceRow) return AIR;
+    if (y === MINE.surfaceRow) return GRASS;
     if (y < MINE.surfaceRow + MINE.soilRows) return DIRT;
     return STONE;
   });
@@ -50,7 +54,40 @@ function buildWorld(random) {
     world.set(x, y, GEM);
     placed += 1;
   }
+
+  // Small clusters of cobble in the upper stone, so the rough stone look is met while digging.
+  const cobbleTop = MINE.surfaceRow + MINE.soilRows;
+  for (let i = 0; i < 12; i += 1) {
+    const cx = MINE.edge + Math.floor(random() * (MINE.width - MINE.edge * 2));
+    const cy = cobbleTop + Math.floor(random() * 10);
+    const w = 2 + Math.floor(random() * 2);
+    const h = 2 + Math.floor(random() * 2);
+    for (let y = cy; y < cy + h; y += 1) {
+      for (let x = cx; x < cx + w; x += 1) {
+        if (world.get(x, y) === STONE) world.set(x, y, COBBLE);
+      }
+    }
+  }
+
+  buildHeadframe(world);
   return world;
+}
+
+/**
+ * A small ruined timber headframe standing on the grass beside the spawn: two posts, a plank roof
+ * and a plank sill. It is the first wooden thing on screen, and the only place wood is easy to
+ * find without digging deep.
+ */
+function buildHeadframe(world) {
+  const left = MINE.spawnX - 11;
+  const right = MINE.spawnX - 6;
+  const ground = MINE.surfaceRow;
+  for (let x = left - 1; x <= right + 1; x += 1) world.set(x, ground - 3, PLANK);
+  for (const x of [left, right]) {
+    world.set(x, ground - 2, WOOD);
+    world.set(x, ground - 1, WOOD);
+  }
+  for (let x = left + 1; x < right; x += 1) world.set(x, ground - 1, PLANK);
 }
 
 export function createGame(random) {
@@ -68,7 +105,33 @@ export function createGame(random) {
     depth: 0,
     reason: '',
     lamp: lampState({ blocksDug: 0, depth: 0, elapsed: 0 }),
+    slots: [],
+    selected: 0,
   };
+
+  function emptySlots() {
+    return Array.from({ length: POCKET.size }, () => ({ kind: AIR, count: 0 }));
+  }
+
+  /**
+   * File a dug block into the pocket: onto a matching stack first, then into the first empty slot
+   * once that stack is full. A pocket with no room and no match leaves the block behind.
+   */
+  function pocket(block) {
+    for (const slot of run.slots) {
+      if (slot.kind === block && slot.count < POCKET.stack) {
+        slot.count += 1;
+        return;
+      }
+    }
+    for (const slot of run.slots) {
+      if (slot.kind === AIR) {
+        slot.kind = block;
+        slot.count = 1;
+        return;
+      }
+    }
+  }
 
   function updateCamera() {
     const viewW = VIEW.width / TILE;
@@ -98,12 +161,18 @@ export function createGame(random) {
     world.set(x, y, AIR);
     run.blocksDug += 1;
     if (block === GEM) run.gems += 1;
+    else pocket(block); // dug blocks are carried, not erased
   }
 
+  /** Put the selected stack's block into an empty cell and spend one of it. */
   function place(mouse) {
+    const slot = run.slots[run.selected];
+    if (!slot || slot.kind === AIR || slot.count <= 0) return;
     const { x, y } = cellAt(mouse);
     if (!player.reaches(x, y) || world.get(x, y) !== AIR || player.overlaps(x, y)) return;
-    world.set(x, y, STONE);
+    world.set(x, y, slot.kind);
+    slot.count -= 1;
+    if (slot.count === 0) slot.kind = AIR;
   }
 
   /**
@@ -143,6 +212,8 @@ export function createGame(random) {
     run.depth = 0;
     run.reason = '';
     run.lamp = lampState({ blocksDug: 0, depth: 0, elapsed: 0 });
+    run.slots = emptySlots();
+    run.selected = 0;
     updateCamera();
   }
 
@@ -150,6 +221,7 @@ export function createGame(random) {
     if (run.mode !== MODE_PLAY) return;
     run.time += dt;
 
+    if (input.slot >= 0 && input.slot < POCKET.size) run.selected = input.slot;
     if (input.dig) dig(input.mouse);
     if (input.place) place(input.mouse);
     player.update(dt, input.move, input.jump);
