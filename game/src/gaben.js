@@ -1,6 +1,7 @@
-// GABEN: the small dark cube a misspoken spell shakes loose. It hovers toward the wizard, and while
-// it is touching them it eats CAHAYA at a steady rate. It has no voxel body, so the world grid never
-// sees it; a BALIK cast aimed through it pops it instead.
+// GABEN: the small dark creature a misspoken spell shakes loose. It has no voxel body, so the
+// terrain never blocks it. Born three to four blocks ahead and a little off-centre so the whole
+// creature reads against the world, it climbs out of the floor, drifts toward the wizard and eats
+// CAHAYA while touching them. A BALIK cast aimed through it pops it into violet sparks.
 import { GABEN } from './config.js';
 
 const TAU = Math.PI * 2;
@@ -8,7 +9,7 @@ const TAU = Math.PI * 2;
 export function createGabens() {
   const list = [];
 
-  /** Birth at a floor point; `baseY` is where it finishes climbing out, over GABEN.riseTime. */
+  /** Birth at a floor point; `baseY` is where it finishes climbing out over GABEN.riseTime. */
   function spawn(x, floorY, z, random = Math.random) {
     if (list.length >= GABEN.max) return null;
     const gaben = {
@@ -19,20 +20,20 @@ export function createGabens() {
       baseY: floorY + GABEN.spawnHeight,
       rise: GABEN.riseTime,
       phase: random() * TAU,
-      drift: 0,
     };
     list.push(gaben);
     return gaben;
   }
 
   /**
-   * A misspoken spell births one three to four blocks out and a little to the side: far enough that
-   * the whole cube is in frame, off the centre line so it is not hidden behind the crosshair, and
-   * on the floor so it can climb up out of the ground instead of appearing against the lens.
+   * A misspoken spell births one three to four blocks out and a little to the side: far enough
+   * that the whole cube is in frame, off the centre line so it is not hidden behind the crosshair,
+   * and on the floor so it can climb up out of the ground instead of appearing against the lens.
    */
   function spawnAhead(player, camera, random = Math.random) {
     const forward = camera.forward;
-    const distance = GABEN.spawnAheadMin + random() * (GABEN.spawnAheadMax - GABEN.spawnAheadMin);
+    const distance =
+      GABEN.spawnAheadMin + random() * (GABEN.spawnAheadMax - GABEN.spawnAheadMin);
     const side = (random() * 2 - 1) * GABEN.spawnSide;
     const x = camera.x + forward.x * distance - forward.z * side;
     const z = camera.z + forward.z * distance + forward.x * side;
@@ -52,7 +53,7 @@ export function createGabens() {
       if (g.rise > 0) {
         g.rise = Math.max(0, g.rise - dt);
         const t = 1 - g.rise / GABEN.riseTime;
-        const ease = t * (2 - t); // ease out, so it settles rather than snapping up
+        const ease = t * (2 - t);
         g.y = g.floorY + (g.baseY - g.floorY) * ease;
         continue;
       }
@@ -63,7 +64,7 @@ export function createGabens() {
       const distance = Math.hypot(dx, dy, dz);
 
       if (distance > GABEN.touch) {
-        const stride = Math.min(distance, GABEN.speed * dt * (0.85 + 0.15 * Math.sin(g.phase)));
+        const stride = Math.min(distance, GABEN.speed * dt);
         if (distance > 0) {
           g.x += (dx / distance) * stride;
           g.y += (dy / distance) * stride;
@@ -76,8 +77,8 @@ export function createGabens() {
   }
 
   /**
-   * BALIK aimed through a GABEN pops it: any cube whose centre is within `radius` of the aim ray and
-   * inside the reach is killed. Returns the killed list so the caller can spark them.
+   * BALIK aimed through a GABEN pops it: any creature whose centre is within `radius` of the aim
+   * ray and inside the reach is killed. Returns the killed list so the caller can spark them.
    */
   function killOnRay(origin, direction, maxDistance, radius = GABEN.killRadius) {
     const killed = [];
