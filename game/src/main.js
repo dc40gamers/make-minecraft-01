@@ -1,16 +1,16 @@
-// Boot and the one loop: input is read every frame, the game advances in fixed 1/60 s steps and the
-// renderer paints what is there. Title, play, paused, won and lost screens.
+// Boot and the one loop: mouse look is applied per frame, the sandbox advances in fixed 1/60 s
+// steps, and the renderer paints the world afterwards. Clicking the canvas captures the pointer and
+// starts play; releasing it (Escape) freezes the world behind the entry card.
 //
-// ?seed=N fixes the world. ?shot=start|play|end (with &seed=N) stages that scene instead of running
-// the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, STEP, VIEW } from './config.js';
+// ?seed=N fixes the world. ?shot=start|play|end (with &seed=N) stages that scene, paints it twice
+// and sets window.__shotReady for a screenshot.
+import { STEP } from './config.js';
 import { createRandom } from './random.js';
-import { createGame, MODE_LOST, MODE_PAUSED, MODE_PLAY, MODE_TITLE, MODE_WON } from './game.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
+import { createGame } from './game.js';
+import { createInput } from './input.js';
 import { createRenderer } from './render.js';
 import { stageShot } from './shots.js';
 
-const MAX_FRAME = 0.25;
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
 const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
@@ -20,20 +20,12 @@ const canvas = document.getElementById('game');
 const game = createGame(createRandom(seed));
 const renderer = createRenderer(canvas);
 
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
-  }
-}
-
 function runShot(name) {
-  const best = stageShot(name, game);
-  const mouse = { x: VIEW.width / 2 + 40, y: VIEW.height / 2 + 30 };
+  stageShot(name, game);
+  const showHud = name !== 'start';
   let painted = 0;
   function paint() {
-    renderer.draw(game, mouse, best);
+    renderer.draw(game, showHud);
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
     else window.__shotReady = true;
@@ -42,47 +34,41 @@ function runShot(name) {
 }
 
 function runGame() {
-  const input = createInput(canvas, VIEW);
-  let best = readBest();
+  const input = createInput(canvas);
   let accumulator = 0;
   let last = performance.now();
 
-  function finish() {
-    if (game.run.mode === MODE_WON && (best === 0 || game.run.time < best)) {
-      best = Math.floor(game.run.time);
-      try {
-        window.localStorage.setItem(BEST_KEY, String(best));
-      } catch {
-        // Storage can be off: the best time then lasts this visit only.
-      }
-    }
-  }
-
   function frame(now) {
     requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
+    const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
-    const actions = input.takeActions();
-    const { run } = game;
-    if (actions & ACTION_CONFIRM && (run.mode === MODE_TITLE || run.mode === MODE_WON || run.mode === MODE_LOST)) {
-      game.reset();
-      run.mode = MODE_PLAY;
-      input.takeClicks();
-    } else if (actions & ACTION_PAUSE && run.mode === MODE_PLAY) run.mode = MODE_PAUSED;
-    else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && run.mode === MODE_PAUSED) run.mode = MODE_PLAY;
-    while (accumulator >= STEP) {
-      const clicks = input.takeClicks();
-      const before = run.mode;
-      game.step(STEP, { move: input.move(), jump: input.jump(), slot: input.takeSlot(), dig: clicks.dig, place: clicks.place, mouse: input.mouse });
-      if (before === MODE_PLAY && run.mode !== MODE_PLAY && run.mode !== MODE_PAUSED) finish();
-      accumulator -= STEP;
+
+    const look = input.takeLook();
+    if (look.x !== 0 || look.y !== 0) game.camera.look(look.x, look.y);
+
+    const locked = input.locked();
+    if (locked) {
+      const slot = input.takeSlot();
+      accumulator += dt;
+      let stepCount = 0;
+      while (accumulator >= STEP && stepCount < 5) {
+        game.step(STEP, {
+          move: input.move(game.camera.yaw),
+          jump: input.jump(),
+          dig: input.dig(),
+          place: input.place(),
+          slot: stepCount === 0 ? slot : -1,
+        });
+        accumulator -= STEP;
+        stepCount += 1;
+      }
+    } else {
+      accumulator = 0;
     }
-    renderer.draw(game, input.mouse, best);
+
+    renderer.draw(game, locked);
   }
 
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && game.run.mode === MODE_PLAY) game.run.mode = MODE_PAUSED;
-  });
   requestAnimationFrame(frame);
 }
 

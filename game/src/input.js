@@ -1,62 +1,107 @@
-// Keyboard and mouse. Held keys walk and jump; the mouse aims at a cell; left click digs and right
-// click places; 1 to 5 pick a pocket slot. One-shot presses (start, pause, restart) are queued as bit
-// flags and taken once by the loop.
+// Mouse and keyboard for a first-person game. Clicking the canvas captures the pointer; while it is
+// captured the mouse turns the view, WASD walks relative to where the camera looks, space jumps,
+// the left button digs, the right button places and 1 to 5 pick a pocket stack.
+import { POCKET } from './config.js';
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
-
-export function createInput(canvas, view) {
+export function createInput(canvas) {
   const held = new Set();
-  const mouse = { x: view.width / 2, y: view.height / 2, dig: false, place: false };
-  let actions = 0;
+  const buttons = { left: false, right: false };
+  let lookX = 0;
+  let lookY = 0;
   let slot = -1;
 
-  window.addEventListener('keydown', (event) => {
-    if (['Space', 'Enter'].includes(event.code) && !event.repeat) actions |= ACTION_CONFIRM;
-    if (['KeyP', 'Escape'].includes(event.code) && !event.repeat) actions |= ACTION_PAUSE;
-    if (/^Digit[1-5]$/.test(event.code)) slot = Number(event.code.slice(5)) - 1;
-    held.add(event.code);
-    if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault();
+  function locked() {
+    return document.pointerLockElement === canvas;
+  }
+
+  canvas.addEventListener('click', () => {
+    if (locked()) return;
+    const request = canvas.requestPointerLock();
+    if (request && typeof request.catch === 'function') request.catch(() => {});
   });
-  window.addEventListener('keyup', (event) => held.delete(event.code));
-  window.addEventListener('blur', () => held.clear());
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
-  canvas.addEventListener('pointermove', (event) => {
-    const box = canvas.getBoundingClientRect();
-    mouse.x = ((event.clientX - box.left) / box.width) * view.width;
-    mouse.y = ((event.clientY - box.top) / box.height) * view.height;
-  });
-  canvas.addEventListener('pointerdown', (event) => {
-    if (event.button === 0) mouse.dig = true;
-    if (event.button === 2) mouse.place = true;
-    actions |= ACTION_CONFIRM;
+
+  document.addEventListener('pointerlockchange', () => {
+    if (!locked()) {
+      buttons.left = false;
+      buttons.right = false;
+    }
   });
 
+  document.addEventListener('mousemove', (event) => {
+    if (!locked()) return;
+    lookX += event.movementX || 0;
+    lookY += event.movementY || 0;
+  });
+
+  document.addEventListener('mousedown', (event) => {
+    if (!locked()) return;
+    if (event.button === 0) buttons.left = true;
+    if (event.button === 2) buttons.right = true;
+  });
+
+  document.addEventListener('mouseup', (event) => {
+    if (event.button === 0) buttons.left = false;
+    if (event.button === 2) buttons.right = false;
+  });
+
+  window.addEventListener('blur', () => {
+    held.clear();
+    buttons.left = false;
+    buttons.right = false;
+  });
+
+  window.addEventListener('keydown', (event) => {
+    held.add(event.code);
+    const digit = /^Digit([1-9])$/.exec(event.code);
+    if (digit) {
+      const index = Number(digit[1]) - 1;
+      if (index < POCKET.size) slot = index;
+    }
+    if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
+  });
+
+  window.addEventListener('keyup', (event) => held.delete(event.code));
+
   return {
-    mouse,
-    move() {
-      const left = held.has('KeyA') || held.has('ArrowLeft');
-      const right = held.has('KeyD') || held.has('ArrowRight');
-      return (right ? 1 : 0) - (left ? 1 : 0);
+    locked,
+    /** Mouse movement since last frame, in pixels. */
+    takeLook() {
+      const look = { x: lookX, y: lookY };
+      lookX = 0;
+      lookY = 0;
+      return look;
     },
-    jump() {
-      return held.has('KeyW') || held.has('ArrowUp') || held.has('Space');
-    },
+    /** The hotbar slot pressed since last call, or -1. */
     takeSlot() {
       const taken = slot;
       slot = -1;
       return taken;
     },
-    takeClicks() {
-      const clicks = { dig: mouse.dig, place: mouse.place };
-      mouse.dig = false;
-      mouse.place = false;
-      return clicks;
+    /** A normalised walk direction in world space for the current yaw. */
+    move(yaw) {
+      const forward = (held.has('KeyW') || held.has('ArrowUp') ? 1 : 0)
+        - (held.has('KeyS') || held.has('ArrowDown') ? 1 : 0);
+      const strafe = (held.has('KeyD') || held.has('ArrowRight') ? 1 : 0)
+        - (held.has('KeyA') || held.has('ArrowLeft') ? 1 : 0);
+      if (forward === 0 && strafe === 0) return { x: 0, z: 0 };
+      const sin = Math.sin(yaw);
+      const cos = Math.cos(yaw);
+      let x = sin * forward + cos * strafe;
+      let z = -cos * forward + sin * strafe;
+      const length = Math.hypot(x, z) || 1;
+      x /= length;
+      z /= length;
+      return { x, z };
     },
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
+    jump() {
+      return held.has('Space');
+    },
+    dig() {
+      return locked() && buttons.left;
+    },
+    place() {
+      return locked() && buttons.right;
     },
   };
 }

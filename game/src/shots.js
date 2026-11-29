@@ -1,89 +1,70 @@
-// The three screenshot scenes, staged through the real run state so the HUD, camera and lamp meter
-// are the ones a player sees. Nothing is fetched and nothing random happens here: `?seed=` builds
-// the same mine, and these stages carve the same room into it every time.
-import { AIR, GEM, PLAYER } from './config.js';
-import { BURIED_REASON, MODE_LOST, MODE_PLAY } from './game.js';
+// The three screenshot scenes, staged through the real world and camera so the view, target
+// outline and hotbar are the ones a player sees. `?seed=` builds the same terrain every time.
+import { AIR, FLOWER_POT, GLASS, LEAVES, PLANK, WOOD, WOOL_BLACK } from './config.js';
 
-const NEUTRAL_INPUT = {
-  move: 0,
-  jump: false,
-  slot: -1,
-  dig: false,
-  place: false,
-  mouse: { x: 0, y: 0 },
-};
-
-// A two-step gallery cut into stone. The tall half leaves three empty cells under its ceiling, which
-// is about two thirds of the collapse limit at this depth, so those cells show clear cracks; the low
-// half leaves two cells and only hairline cracks. Neither reaches 1.0, so the roof holds.
-const GALLERY = {
-  left: 26,
-  right: 38,
-  stepX: 32,
-  ceilingRow: 28,
-  tallFloor: 32,
-  lowFloor: 31,
-  standX: 29,
-};
-
-function carveGallery(game) {
-  const { world } = game;
-  for (let x = GALLERY.left; x <= GALLERY.right; x += 1) {
-    const floor = x < GALLERY.stepX ? GALLERY.tallFloor : GALLERY.lowFloor;
-    for (let y = GALLERY.ceilingRow + 1; y < floor; y += 1) world.set(x, y, AIR);
-  }
-  // A gem still embedded in the wall hints at what the lamp is being spent on.
-  world.set(GALLERY.left - 2, GALLERY.ceilingRow + 1, GEM);
-}
-
-function standInGallery(game) {
+/** Stand on the highest solid block in a column and face the given way. */
+function standOn(game, x, z, yaw, pitch) {
+  const ground = game.world.topAt(Math.floor(x), Math.floor(z));
   const { body } = game.player;
-  body.x = GALLERY.standX + 0.5 - PLAYER.width / 2;
-  body.y = GALLERY.tallFloor - PLAYER.height - 0.001;
+  body.x = x;
+  body.z = z;
+  body.y = ground + 1;
   body.vx = 0;
   body.vy = 0;
-  body.facing = 1;
+  body.vz = 0;
   body.onGround = true;
+  game.camera.yaw = yaw;
+  game.camera.pitch = pitch;
+  game.player.syncCamera(game.camera);
+  game.aim();
 }
 
-/** Let the real step fill in the camera, depth and lamp from the staged position. */
-function settle(game) {
-  game.run.mode = MODE_PLAY;
-  game.step(0, NEUTRAL_INPUT);
+/** Full pocket, a little of each decorative material, so the hotbar reads as a kit. */
+function fillPocket(game) {
+  game.run.slots = [
+    { kind: PLANK, count: 24 },
+    { kind: WOOD, count: 12 },
+    { kind: GLASS, count: 9 },
+    { kind: LEAVES, count: 16 },
+    { kind: AIR, count: 0 },
+  ];
+  game.run.slots[4] = { kind: WOOL_BLACK, count: 8 };
+  game.run.selected = 2;
 }
 
-/** Full lamp, open sky, the digger at the mouth of the mine. */
+/** At spawn, facing the cabin door: the opening view. */
 function stageStart(game) {
   game.reset();
-  settle(game);
 }
 
-/** Deep in the gallery: the lamp is critical and the ceiling above is cracked. */
+/** Beside the flower pots, looking across the lawn at the cabin. */
 function stagePlay(game) {
   game.reset();
-  carveGallery(game);
-  standInGallery(game);
-  game.run.time = 30;
-  game.run.blocksDug = 14;
-  game.run.lightSpent = 76; // what fourteen stone blocks would have cost, so the lamp reads critical
-  game.run.gems = 3;
-  settle(game);
+  fillPocket(game);
+  standOn(game, 44.5, 62.5, Math.atan2(48 - 44.5, 62.5 - 47), -0.06);
+  game.run.slots[4] = { kind: FLOWER_POT, count: 2 };
 }
 
-/** The same gallery, now the end screen: the roof came down and the reason reads plainly. */
-function stageLost(game) {
-  stagePlay(game);
-  game.run.mode = MODE_LOST;
-  game.run.reason = BURIED_REASON;
-  game.run.time = 34;
-  game.run.blocksDug = 23;
-  game.run.lightSpent = 84;
-  game.run.gems = 4;
+/** On the roof, looking down over the build toward the hills. */
+function stageEnd(game) {
+  game.reset();
+  fillPocket(game);
+  const { body } = game.player;
+  body.x = 48.5;
+  body.z = 47.5;
+  body.y = game.baseY + 5;
+  body.vx = 0;
+  body.vy = 0;
+  body.vz = 0;
+  body.onGround = true;
+  game.camera.yaw = -2.2;
+  game.camera.pitch = -0.12;
+  game.player.syncCamera(game.camera);
+  game.aim();
 }
 
 export function stageShot(name, game) {
   if (name === 'start') stageStart(game);
-  else if (name === 'end') stageLost(game);
+  else if (name === 'end') stageEnd(game);
   else stagePlay(game);
-  return 0;
 }

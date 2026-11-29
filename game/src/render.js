@@ -1,41 +1,35 @@
-// Canvas presentation only: it reads game state and never writes it. The camera is the game's
-// window, tiles are drawn relative to it, and the reason on a lost screen comes straight from the
-// run, so a cave-in and a dead lamp never look alike.
+// Canvas presentation of the voxel world. Every solid block contributes only the faces the camera
+// can actually see: faces buried against an opaque neighbour are skipped, faces pointing away are
+// skipped, and the rest are collected, sorted far to near and painted as textured quads. Textures
+// are the 16x16 procedural tiles from the old mine, now shaded once per face kind: full top, dimmer
+// sides, darkest bottom. Distance fog fades the far blocks into a bright sky.
 import {
   AIR,
+  BLOCK_NAME,
   COBBLE,
+  CAMERA,
   DIRT,
-  GEM,
+  FLOWER_POT,
+  GLASS,
   GRASS,
   GRAVEL,
-  LAMP,
-  LAVA,
-  ORE,
+  LEAVES,
   PLANK,
-  PLAYER,
-  ROOT,
+  RENDER,
   STONE,
-  TILE,
   VIEW,
   WOOD,
+  WOOL_BLACK,
+  WOOL_WHITE,
 } from './config.js';
-import {
-  BURIED_REASON,
-  DARK_REASON,
-  MODE_LOST,
-  MODE_PAUSED,
-  MODE_PLAY,
-  MODE_TITLE,
-  MODE_WON,
-} from './game.js';
-import { roofRatioAt } from './roof.js';
 
-// Every block is a 16x16 pixel texture painted once, then scaled onto a tile. Four fixed variants
-// per kind are chosen per cell by a hash of its coordinates, so rock varies without ever flickering
-// and no two neighbouring cells repeat the same pattern too often.
 const TEX = 16;
-const TEX_VARIANTS = 4;
+const VARIANTS = 4;
 
+const TOP = 0;
+const BOTTOM = 1;
+
+// Palettes kept from the old 2D renderer: soil, grass, stone, timber and wool all come from here.
 const DIRT_PALETTE = ['#79553a', '#966c4a', '#b9855c', '#593d29'];
 const GRAVEL_PALETTE = ['#8b847a', '#6f6a61', '#a49c8e'];
 const STONE_PALETTE = ['#7f7f7f', '#747474', '#8f8f8f', '#686868'];
@@ -43,14 +37,24 @@ const GRASS_PALETTE = ['#5c7d3a', '#49672c', '#6f914a', '#3b5424'];
 const COBBLE_PALETTE = ['#8b8b85', '#777771', '#9c9c95', '#666660'];
 const WOOD_PALETTE = ['#75512c', '#634426', '#86603a', '#553a22'];
 const PLANK_PALETTE = ['#a9814f', '#95703f', '#b98f5e', '#805d33'];
-const LAVA_PALETTE = ['#6d2109', '#a63d13', '#d75f1b', '#f29a35'];
+const LEAF_PALETTE = ['#3f6b2a', '#4f7d33', '#33581f', '#5f9440'];
+const WHITE_WOOL = ['#e8e8e6', '#dcdcda', '#f2f2f0'];
+const BLACK_WOOL = ['#2b2b2f', '#232327', '#35353a'];
+
+/* --------------------------------------------------------------- textures */
 
 function put(g, x, y, color) {
   g.fillStyle = color;
   g.fillRect(x, y, 1, 1);
 }
 
-/** Broad blotches with a little per-pixel grain on top, so soil lumps instead of fizzing. */
+function hash3(x, y, i) {
+  let h = (x * 374761393 + y * 668265263 + i * 1442695041) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Broad blotches with a little per-pixel grain, so soil lumps instead of fizzing. */
 function clump(x, y, salt, grain = 0.62) {
   return hash3(x >> 1, y >> 1, salt) * grain + hash3(x, y, salt + 1) * (1 - grain);
 }
@@ -63,7 +67,6 @@ function paintDirt(g, variant) {
       put(g, x, y, DIRT_PALETTE[n < 0.2 ? 0 : n < 0.5 ? 1 : n < 0.76 ? 2 : 3]);
     }
   }
-  // Grey gravel grit: the soil is the most chaotic surface in the mine, never flat brown.
   for (let i = 0; i < 4; i += 1) {
     const x = Math.floor(hash3(i, 0, salt + 31) * TEX);
     const y = Math.floor(hash3(i, 1, salt + 31) * TEX);
@@ -76,7 +79,7 @@ function paintDirt(g, variant) {
 }
 
 /** Soil with a grass crust that drips to an uneven depth, plus a dark shadow row beneath it. */
-function paintGrass(g, variant) {
+function paintGrassSide(g, variant) {
   paintDirt(g, variant);
   for (let x = 0; x < TEX; x += 1) {
     const depth = 3 + Math.floor(hash3(x, 0, 701 + variant) * 3);
@@ -88,7 +91,22 @@ function paintGrass(g, variant) {
   }
 }
 
-/** Loose pebbles packed in a dark bed: round grit, each stone lit along its top-left edge. */
+/** The seen-from-above grass tile: the same green, with a few pale blades for grain. */
+function paintGrassTop(g, variant) {
+  const salt = 1201 + variant * 29;
+  for (let y = 0; y < TEX; y += 1) {
+    for (let x = 0; x < TEX; x += 1) {
+      const n = clump(x, y, salt, 0.5);
+      put(g, x, y, GRASS_PALETTE[n < 0.18 ? 2 : n < 0.5 ? 0 : n < 0.8 ? 1 : 3]);
+    }
+  }
+  for (let i = 0; i < 9; i += 1) {
+    const x = Math.floor(hash3(i, 0, salt + 7) * TEX);
+    const y = Math.floor(hash3(i, 1, salt + 7) * TEX);
+    put(g, x, y, '#8bb15d');
+  }
+}
+
 function paintGravel(g, variant) {
   const salt = 901 + variant * 19;
   for (let y = 0; y < TEX; y += 1) {
@@ -108,23 +126,6 @@ function paintGravel(g, variant) {
   }
 }
 
-/** Packed soil with old roots running through it: dark strands with a lighter core and small forks. */
-function paintRoot(g, variant) {
-  paintDirt(g, variant);
-  const salt = 1001 + variant * 23;
-  for (let i = 0; i < 3; i += 1) {
-    let x = 1 + Math.floor(hash3(i, 0, salt) * (TEX - 3));
-    for (let y = 0; y < TEX; y += 1) {
-      put(g, x, y, '#3a2a19');
-      put(g, x + 1, y, '#5b4126');
-      if (hash3(x, y, salt) > 0.72) {
-        x = Math.min(TEX - 3, Math.max(1, x + (hash3(x, y, salt + 3) < 0.5 ? -1 : 1)));
-      }
-      if (y % 5 === 2) put(g, x + 2, y, '#3a2a19'); // a short side twig
-    }
-  }
-}
-
 function paintStone(g, variant) {
   const salt = 201 + variant * 13;
   for (let y = 0; y < TEX; y += 1) {
@@ -133,7 +134,6 @@ function paintStone(g, variant) {
       put(g, x, y, STONE_PALETTE[n < 0.22 ? 2 : n < 0.5 ? 0 : n < 0.78 ? 1 : 3]);
     }
   }
-  // Faint horizontal bedding lines, too soft to read as a tile border.
   g.fillStyle = 'rgba(24, 24, 24, 0.16)';
   g.fillRect(0, 5, TEX, 1);
   g.fillRect(0, 12, TEX, 1);
@@ -162,7 +162,7 @@ function paintCobble(g, variant) {
   }
 }
 
-function paintWood(g, variant) {
+function paintWoodBark(g, variant) {
   for (let x = 0; x < TEX; x += 1) {
     const base = WOOD_PALETTE[Math.floor(hash3(x, 0, 501 + variant) * WOOD_PALETTE.length)];
     for (let y = 0; y < TEX; y += 1) {
@@ -176,6 +176,23 @@ function paintWood(g, variant) {
     put(g, x, y, '#402a16');
     put(g, x + 1, y, '#5a3c21');
     put(g, x, y + 1, '#5a3c21');
+  }
+}
+
+/** A cut log end: dark bark rim around concentric growth rings. */
+function paintWoodRings(g, variant) {
+  for (let y = 0; y < TEX; y += 1) {
+    for (let x = 0; x < TEX; x += 1) {
+      const dx = x - 7.5;
+      const dy = y - 7.5;
+      const distance = Math.hypot(dx, dy);
+      const ring = Math.sin(distance * 2.2 + variant * 1.7) * 0.5 + 0.5;
+      let color = ring < 0.34 ? '#5c3f21' : ring < 0.68 ? '#75512c' : '#86603a';
+      if (distance < 1.5) color = '#8a6238';
+      if (distance > 6.9) color = '#4b331b';
+      if (hash3(x, y, 1501 + variant) > 0.93) color = '#4b331b';
+      put(g, x, y, color);
+    }
   }
 }
 
@@ -200,113 +217,512 @@ function paintPlank(g, variant) {
   }
 }
 
-function paintLava(g, variant) {
-  const salt = 801 + variant * 11;
+/** Clear panes inside a pale frame, with a diagonal shine so glass reads as glass. */
+function paintGlass(g) {
+  g.clearRect(0, 0, TEX, TEX);
+  g.fillStyle = 'rgba(196, 228, 240, 0.22)';
+  g.fillRect(1, 1, TEX - 2, TEX - 2);
+  g.fillStyle = 'rgba(228, 246, 252, 0.6)';
+  g.fillRect(0, 0, TEX, 1);
+  g.fillRect(0, TEX - 1, TEX, 1);
+  g.fillRect(0, 0, 1, TEX);
+  g.fillRect(TEX - 1, 0, 1, TEX);
+  g.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  g.fillRect(3, 3, 6, 1);
+  g.fillRect(3, 4, 1, 4);
+  g.fillRect(11, 8, 3, 1);
+  g.fillStyle = 'rgba(160, 205, 220, 0.55)';
+  g.fillRect(3, 13, 1, 2);
+  g.fillRect(12, 11, 1, 2);
+}
+
+function paintWool(g, palette, salt) {
   for (let y = 0; y < TEX; y += 1) {
     for (let x = 0; x < TEX; x += 1) {
-      const n = clump(x, y, salt, 0.55);
-      put(g, x, y, LAVA_PALETTE[n < 0.2 ? 0 : n < 0.5 ? 1 : n < 0.8 ? 2 : 3]);
+      const n = hash3(x, y, salt);
+      put(g, x, y, n < 0.2 ? palette[1] : n > 0.82 ? palette[2] : palette[0]);
     }
+  }
+  g.fillStyle = 'rgba(0, 0, 0, 0.10)';
+  g.fillRect(0, 3, TEX, 1);
+  g.fillRect(0, 11, TEX, 1);
+  g.fillStyle = 'rgba(255, 255, 255, 0.09)';
+  g.fillRect(6, 0, 1, TEX);
+  g.fillRect(14, 0, 1, TEX);
+}
+
+function paintWoolWhite(g) {
+  paintWool(g, WHITE_WOOL, 1901);
+}
+
+function paintWoolBlack(g) {
+  paintWool(g, BLACK_WOOL, 1913);
+}
+
+function paintLeaves(g, variant) {
+  const salt = 1701 + variant * 37;
+  for (let y = 0; y < TEX; y += 1) {
+    for (let x = 0; x < TEX; x += 1) {
+      const n = clump(x, y, salt, 0.45);
+      put(g, x, y, n < 0.22 ? '#2b4a1c' : LEAF_PALETTE[n < 0.5 ? 0 : n < 0.75 ? 1 : n < 0.9 ? 2 : 3]);
+    }
+  }
+  // Dark gaps between leaf clumps, so a canopy looks loose rather than painted on.
+  for (let i = 0; i < 6; i += 1) {
+    const x = Math.floor(hash3(i, 0, salt + 13) * (TEX - 2));
+    const y = Math.floor(hash3(i, 1, salt + 13) * (TEX - 2));
+    g.fillStyle = '#243d17';
+    g.fillRect(x, y, 2, 1);
   }
 }
 
-/** A pale crystal embedded in rough stone, lit from its top-left. */
-function paintGem(g, variant) {
-  paintStone(g, variant);
-  for (let y = 0; y < TEX; y += 1) {
-    for (let x = 0; x < TEX; x += 1) {
-      const dx = x - 7.5;
-      const dy = y - 7.5;
-      const distance = Math.abs(dx) + Math.abs(dy);
-      if (distance > 5.4) continue;
-      const color = distance > 3.6 ? '#2fae98' : dx < -0.5 || dy < -0.5 ? '#b7fff1' : '#63f5d6';
-      put(g, x, y, color);
-    }
+/** A terracotta pot with a stem and petals, on a transparent tile so the pot is its own shape. */
+function paintPotSide(g) {
+  g.clearRect(0, 0, TEX, TEX);
+  g.fillStyle = '#a4553a';
+  g.fillRect(4, 9, 8, 6);
+  g.fillStyle = '#b96545';
+  g.fillRect(3, 8, 10, 2);
+  g.fillStyle = '#7a3c28';
+  g.fillRect(5, 14, 6, 1);
+  g.fillStyle = '#8a4630';
+  g.fillRect(4, 9, 1, 6);
+  g.fillRect(11, 9, 1, 6);
+  g.fillStyle = '#3f6b2a';
+  g.fillRect(7, 4, 2, 5);
+  g.fillRect(5, 5, 2, 1);
+  g.fillRect(10, 6, 2, 1);
+  g.fillStyle = '#e05a6b';
+  g.fillRect(4, 2, 3, 2);
+  g.fillRect(9, 2, 3, 2);
+  g.fillRect(7, 0, 2, 3);
+  g.fillStyle = '#f0a6ae';
+  put(g, 5, 3, '#f0a6ae');
+  put(g, 10, 3, '#f0a6ae');
+  put(g, 7, 1, '#f0a6ae');
+}
+
+function paintPotTop(g) {
+  g.clearRect(0, 0, TEX, TEX);
+  g.fillStyle = '#6b4126';
+  g.fillRect(4, 5, 8, 7);
+  g.fillStyle = '#8a5733';
+  g.fillRect(4, 5, 8, 1);
+  g.fillStyle = '#3f6b2a';
+  g.fillRect(7, 3, 2, 3);
+  g.fillStyle = '#e05a6b';
+  g.fillRect(5, 1, 2, 2);
+  g.fillRect(9, 1, 2, 2);
+  g.fillStyle = '#f0a6ae';
+  put(g, 5, 1, '#f0a6ae');
+  put(g, 10, 1, '#f0a6ae');
+}
+
+function paintFor(kind, face) {
+  switch (kind) {
+    case GRASS:
+      return face === TOP ? paintGrassTop : face === BOTTOM ? paintDirt : paintGrassSide;
+    case DIRT:
+      return paintDirt;
+    case STONE:
+      return paintStone;
+    case COBBLE:
+      return paintCobble;
+    case GRAVEL:
+      return paintGravel;
+    case WOOD:
+      return face === TOP || face === BOTTOM ? paintWoodRings : paintWoodBark;
+    case PLANK:
+      return paintPlank;
+    case GLASS:
+      return paintGlass;
+    case WOOL_WHITE:
+      return paintWoolWhite;
+    case WOOL_BLACK:
+      return paintWoolBlack;
+    case LEAVES:
+      return paintLeaves;
+    case FLOWER_POT:
+      return face === TOP ? paintPotTop : paintPotSide;
+    default:
+      return paintStone;
   }
 }
 
-function paintUnknown(g) {
-  g.fillStyle = '#2a2c36';
-  g.fillRect(0, 0, TEX, TEX);
+/** How dark a face is painted once: full sun on top, dimmer sides, darkest underside. */
+function brightnessFor(face) {
+  if (face === TOP) return 1;
+  if (face === BOTTOM) return 0.56;
+  return 0.8;
 }
 
-const PAINTERS = {
-  [DIRT]: paintDirt,
-  [GRASS]: paintGrass,
-  [GRAVEL]: paintGravel,
-  [ROOT]: paintRoot,
-  [STONE]: paintStone,
-  [COBBLE]: paintCobble,
-  [WOOD]: paintWood,
-  [PLANK]: paintPlank,
-  [LAVA]: paintLava,
-  [GEM]: paintGem,
-};
+/* ----------------------------------------------------------------- faces */
 
-const CRACK_START = 0.5; // share of the collapse limit where the first crack shows
-const CRACK_FULL = 1; // at this share the cell is drawn fully cracked
-const HUD_MARGIN = 8;
-const HUD_WIDTH = 248;
-const HUD_HEIGHT = 82;
-const HOTBAR_SLOT = 46;
-const HOTBAR_GAP = 6;
-const HOTBAR_BOTTOM = 12;
-const SCORE_PER_GEM = 100;
-const SCORE_PER_BLOCK = 5;
+// Corners run top-left, top-right, bottom-right, bottom-left as seen from outside the block, with
+// texture u across and v down. Normals point out of the block.
+const FACES = [
+  { n: [0, 1, 0], corners: [[0, 1, 0], [1, 1, 0], [1, 1, 1], [0, 1, 1]] }, // top
+  { n: [0, -1, 0], corners: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]] }, // bottom
+  { n: [0, 0, -1], corners: [[1, 1, 0], [0, 1, 0], [0, 0, 0], [1, 0, 0]] }, // north
+  { n: [0, 0, 1], corners: [[0, 1, 1], [1, 1, 1], [1, 0, 1], [0, 0, 1]] }, // south
+  { n: [-1, 0, 0], corners: [[0, 1, 0], [0, 1, 1], [0, 0, 1], [0, 0, 0]] }, // west
+  { n: [1, 0, 0], corners: [[1, 1, 1], [1, 1, 0], [1, 0, 0], [1, 0, 1]] }, // east
+];
+
+const UVS = [[0, 0], [TEX, 0], [TEX, TEX], [0, TEX]];
+const NEAR = CAMERA.near;
+const BOX_EDGES = [
+  [0, 1], [1, 2], [2, 3], [3, 0],
+  [4, 5], [5, 6], [6, 7], [7, 4],
+  [0, 4], [1, 5], [2, 6], [3, 7],
+];
 
 function clamp01(value) {
   return Math.min(1, Math.max(0, value));
-}
-
-/** Green with a full lamp, yellow mid-way, red as it dies. */
-function lampColor(ratio) {
-  return `hsl(${8 + 112 * clamp01(ratio)}, 72%, 55%)`;
-}
-
-/** Green with a calm roof, red as the worst visible ceiling reaches collapse. */
-function roofColor(risk) {
-  return `hsl(${120 - 112 * clamp01(risk)}, 78%, 55%)`;
-}
-
-function scoreOf(run) {
-  return run.gems * SCORE_PER_GEM + run.blocksDug * SCORE_PER_BLOCK;
-}
-
-/**
- * A stable hash in 0..1 from cell coordinates and a part index. Cracks need varied shapes, and
- * this gives them that without Math.random(), so the same roof cracks the same way every frame.
- */
-function hash3(x, y, i) {
-  let h = (x * 374761393 + y * 668265263 + i * 1442695041) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
 export function createRenderer(canvas) {
   const ctx = canvas.getContext('2d');
   canvas.width = VIEW.width;
   canvas.height = VIEW.height;
-  ctx.imageSmoothingEnabled = false; // keep the 16x16 pixels square when scaled onto a tile
+  ctx.imageSmoothingEnabled = false;
 
   const textures = new Map();
 
-  /** Paint (once) and cache a texture variant; a tile draws the same pattern every frame. */
-  function textureFor(kind, variant) {
-    const key = `${kind}:${variant}`;
+  /** Paint (once) and cache a texture tile, with the face's brightness baked in. */
+  function textureFor(kind, face, variant) {
+    const key = (kind * 6 + face) * VARIANTS + variant;
     let texture = textures.get(key);
     if (texture) return texture;
+
     texture = document.createElement('canvas');
     texture.width = TEX;
     texture.height = TEX;
-    const paint = PAINTERS[kind] ?? paintUnknown;
-    paint(texture.getContext('2d'), variant);
+    const g = texture.getContext('2d');
+    paintFor(kind, face)(g, variant);
+
+    const brightness = brightnessFor(face);
+    if (brightness < 1) {
+      g.globalCompositeOperation = 'source-atop';
+      g.fillStyle = `rgba(0, 0, 0, ${1 - brightness})`;
+      g.fillRect(0, 0, TEX, TEX);
+      g.globalCompositeOperation = 'source-over';
+    }
+
     textures.set(key, texture);
     return texture;
   }
 
-  /** The variant a cell uses, fixed by its world coordinates so the pattern never flickers. */
-  function variantAt(wx, wy) {
-    return Math.floor(hash3(wx, wy, 977) * TEX_VARIANTS) % TEX_VARIANTS;
+  function variantAt(kind, x, y, z) {
+    if (kind === GLASS || kind === FLOWER_POT || kind === WOOL_WHITE || kind === WOOL_BLACK) return 0;
+    let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 2246822519) ^ kind;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return Math.floor((((h ^ (h >>> 16)) >>> 0) / 4294967296) * VARIANTS) % VARIANTS;
+  }
+
+  function fogAt(dist2) {
+    const distance = Math.sqrt(dist2);
+    const t = clamp01((distance - RENDER.fogStart) / (RENDER.fogEnd - RENDER.fogStart));
+    return t * t * (3 - 2 * t);
+  }
+
+  /* ---------------------------------------------------------- the sky */
+
+  function drawSky() {
+    const sky = ctx.createLinearGradient(0, 0, 0, VIEW.height);
+    sky.addColorStop(0, RENDER.skyTop);
+    sky.addColorStop(0.62, RENDER.skyMid);
+    sky.addColorStop(1, RENDER.skyBottom);
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+
+    const sunX = VIEW.width * 0.78;
+    const sunY = VIEW.height * 0.17;
+    const glow = ctx.createRadialGradient(sunX, sunY, 6, sunX, sunY, 120);
+    glow.addColorStop(0, 'rgba(255, 252, 226, 0.95)');
+    glow.addColorStop(0.25, 'rgba(255, 244, 198, 0.45)');
+    glow.addColorStop(1, 'rgba(255, 244, 198, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(sunX - 120, sunY - 120, 240, 240);
+    ctx.fillStyle = '#fffbe4';
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 26, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  /* ------------------------------------------------------ face drawing */
+
+  /** Clip a camera-space polygon against the near plane, interpolating texture coordinates. */
+  function clipNear(verts) {
+    const out = [];
+    for (let i = 0; i < verts.length; i += 1) {
+      const a = verts[i];
+      const b = verts[(i + 1) % verts.length];
+      const aIn = a.z >= NEAR;
+      const bIn = b.z >= NEAR;
+      if (aIn) out.push(a);
+      if (aIn !== bIn) {
+        const t = (NEAR - a.z) / (b.z - a.z);
+        out.push({
+          x: a.x + (b.x - a.x) * t,
+          y: a.y + (b.y - a.y) * t,
+          z: NEAR,
+          u: a.u + (b.u - a.u) * t,
+          v: a.v + (b.v - a.v) * t,
+        });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Map a texture triangle onto a screen triangle. The clip is grown a little around its centroid
+   * so two triangles sharing a diagonal cannot show a hairline of background between them.
+   */
+  function drawTriangle(texture, a, b, c) {
+    const du1 = b.u - a.u;
+    const dv1 = b.v - a.v;
+    const du2 = c.u - a.u;
+    const dv2 = c.v - a.v;
+    const det = du1 * dv2 - du2 * dv1;
+    if (Math.abs(det) < 1e-9) return;
+
+    const dx1 = b.x - a.x;
+    const dy1 = b.y - a.y;
+    const dx2 = c.x - a.x;
+    const dy2 = c.y - a.y;
+    const m11 = (dx1 * dv2 - dx2 * dv1) / det;
+    const m21 = (du1 * dx2 - du2 * dx1) / det;
+    const m12 = (dy1 * dv2 - dy2 * dv1) / det;
+    const m22 = (du1 * dy2 - du2 * dy1) / det;
+    const m31 = a.x - m11 * a.u - m21 * a.v;
+    const m32 = a.y - m12 * a.u - m22 * a.v;
+
+    const gx = (a.x + b.x + c.x) / 3;
+    const gy = (a.y + b.y + c.y) / 3;
+    const grow = (px, py) => {
+      const dx = px - gx;
+      const dy = py - gy;
+      const length = Math.hypot(dx, dy) || 1;
+      return [px + (dx / length) * 0.55, py + (dy / length) * 0.55];
+    };
+    const pa = grow(a.x, a.y);
+    const pb = grow(b.x, b.y);
+    const pc = grow(c.x, c.y);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(pa[0], pa[1]);
+    ctx.lineTo(pb[0], pb[1]);
+    ctx.lineTo(pc[0], pc[1]);
+    ctx.closePath();
+    ctx.clip();
+    ctx.setTransform(m11, m12, m21, m22, m31, m32);
+    ctx.drawImage(texture, 0, 0);
+    ctx.restore();
+  }
+
+  /** A quad that projects almost to a parallelogram only needs one transform, no clip. */
+  function drawParallelogram(texture, p0, p1, p3) {
+    const a = (p1.x - p0.x) / TEX;
+    const c = (p3.x - p0.x) / TEX;
+    const b = (p1.y - p0.y) / TEX;
+    const d = (p3.y - p0.y) / TEX;
+    ctx.save();
+    ctx.setTransform(a, b, c, d, p0.x, p0.y);
+    // A hair larger than the tile hides seams where two faces meet.
+    ctx.drawImage(texture, -0.3, -0.3, TEX + 0.6, TEX + 0.6);
+    ctx.restore();
+  }
+
+  /** Draw one block face, from its camera-space quad to textured screen triangles plus fog. */
+  function drawFace(record, camera) {
+    const face = FACES[record.f];
+    const verts = [];
+    for (let i = 0; i < 4; i += 1) {
+      const corner = face.corners[i];
+      const v = camera.toCamera(
+        record.x + corner[0],
+        record.y + corner[1],
+        record.z + corner[2],
+      );
+      verts.push({ x: v.x, y: v.y, z: v.z, u: UVS[i][0], v: UVS[i][1] });
+    }
+
+    const poly = clipNear(verts);
+    if (poly.length < 3) return;
+
+    const halfW = VIEW.width / 2;
+    const halfH = VIEW.height / 2;
+    const focal = camera.focal;
+    const points = poly.map((p) => ({
+      x: halfW + (p.x * focal) / p.z,
+      y: halfH - (p.y * focal) / p.z,
+      u: p.u,
+      v: p.v,
+    }));
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of points) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    if (maxX < -2 || minX > VIEW.width + 2 || maxY < -2 || minY > VIEW.height + 2) return;
+
+    const texture = textureFor(record.kind, record.f, variantAt(record.kind, record.x, record.y, record.z));
+
+    if (points.length === 4) {
+      const skewX = points[0].x + points[2].x - points[1].x - points[3].x;
+      const skewY = points[0].y + points[2].y - points[1].y - points[3].y;
+      if (skewX * skewX + skewY * skewY < 4) {
+        drawParallelogram(texture, points[0], points[1], points[3]);
+      } else {
+        drawTriangle(texture, points[0], points[1], points[2]);
+        drawTriangle(texture, points[0], points[2], points[3]);
+      }
+    } else {
+      for (let i = 1; i + 1 < points.length; i += 1) drawTriangle(texture, points[0], points[i], points[i + 1]);
+    }
+
+    const fog = fogAt(record.dist2);
+    if (fog > 0.004) {
+      ctx.globalAlpha = fog;
+      ctx.fillStyle = RENDER.fog;
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i += 1) ctx.lineTo(points[i].x, points[i].y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  /* ------------------------------------------------------ face gathering */
+
+  /** Every visible face within the render distance, furthest first. */
+  function collectFaces(game) {
+    const { world, camera } = game;
+    const limit = RENDER.distance;
+    const limit2 = limit * limit;
+    const x0 = Math.max(0, Math.floor(camera.x - limit));
+    const x1 = Math.min(world.width - 1, Math.floor(camera.x + limit));
+    const z0 = Math.max(0, Math.floor(camera.z - limit));
+    const z1 = Math.min(world.depth - 1, Math.floor(camera.z + limit));
+    const tanH = VIEW.width / 2 / camera.focal;
+    const tanV = VIEW.height / 2 / camera.focal;
+    const faces = [];
+
+    for (let z = z0; z <= z1; z += 1) {
+      for (let x = x0; x <= x1; x += 1) {
+        for (let y = 0; y < world.height; y += 1) {
+          const kind = world.get(x, y, z);
+          if (kind === AIR) continue;
+
+          for (let f = 0; f < 6; f += 1) {
+            const face = FACES[f];
+            const n = face.n;
+            if (world.opaque(x + n[0], y + n[1], z + n[2])) continue;
+
+            const cx = x + 0.5 + n[0] * 0.5;
+            const cy = y + 0.5 + n[1] * 0.5;
+            const cz = z + 0.5 + n[2] * 0.5;
+            const dx = camera.x - cx;
+            const dy = camera.y - cy;
+            const dz = camera.z - cz;
+            // Only faces whose outward side the camera is on; the back of the block is never seen.
+            if (dx * n[0] + dy * n[1] + dz * n[2] <= 0) continue;
+
+            const dist2 = dx * dx + dy * dy + dz * dz;
+            if (dist2 > limit2) continue;
+
+            // Cheap frustum rejection from the face centre; the near plane is handled by clipping.
+            const view = camera.toCamera(cx, cy, cz);
+            if (view.z < -1.5) continue;
+            if (view.z > 0.1) {
+              const margin = view.z + 1.5;
+              if (Math.abs(view.x) > margin * tanH || Math.abs(view.y) > margin * tanV) continue;
+            }
+
+            faces.push({ x, y, z, f, kind, dist2 });
+          }
+        }
+      }
+    }
+
+    faces.sort((a, b) => b.dist2 - a.dist2);
+    return faces;
+  }
+
+  /* ------------------------------------------------------------ overlay */
+
+  function drawTargetBox(camera, hit) {
+    const x0 = hit.x;
+    const y0 = hit.y;
+    const z0 = hit.z;
+    const x1 = x0 + 1;
+    const y1 = y0 + 1;
+    const z1 = z0 + 1;
+    const corners = [
+      [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1],
+      [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1],
+    ];
+
+    const paths = [];
+    for (const [a, b] of BOX_EDGES) {
+      const pa = corners[a];
+      const pb = corners[b];
+      let va = camera.toCamera(pa[0], pa[1], pa[2]);
+      let vb = camera.toCamera(pb[0], pb[1], pb[2]);
+      if (va.z < NEAR && vb.z < NEAR) continue;
+      if (va.z < NEAR) {
+        const t = (NEAR - va.z) / (vb.z - va.z);
+        va = { x: va.x + (vb.x - va.x) * t, y: va.y + (vb.y - va.y) * t, z: NEAR };
+      } else if (vb.z < NEAR) {
+        const t = (NEAR - vb.z) / (va.z - vb.z);
+        vb = { x: vb.x + (va.x - vb.x) * t, y: vb.y + (va.y - vb.y) * t, z: NEAR };
+      }
+      const ax = VIEW.width / 2 + (va.x * camera.focal) / va.z;
+      const ay = VIEW.height / 2 - (va.y * camera.focal) / va.z;
+      const bx = VIEW.width / 2 + (vb.x * camera.focal) / vb.z;
+      const by = VIEW.height / 2 - (vb.y * camera.focal) / vb.z;
+      paths.push([ax, ay, bx, by]);
+    }
+    if (paths.length === 0) return;
+
+    for (const [width, color] of [[3.5, 'rgba(10, 12, 16, 0.55)'], [1.8, 'rgba(255, 255, 255, 0.9)']]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      for (const [ax, ay, bx, by] of paths) {
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+      }
+      ctx.stroke();
+    }
+  }
+
+  function drawCrosshair() {
+    const cx = VIEW.width / 2;
+    const cy = VIEW.height / 2;
+    for (const [width, color] of [[3.5, 'rgba(12, 16, 22, 0.55)'], [1.6, 'rgba(255, 255, 255, 0.92)']]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(cx - 9, cy);
+      ctx.lineTo(cx - 3, cy);
+      ctx.moveTo(cx + 3, cy);
+      ctx.lineTo(cx + 9, cy);
+      ctx.moveTo(cx, cy - 9);
+      ctx.lineTo(cx, cy - 3);
+      ctx.moveTo(cx, cy + 3);
+      ctx.lineTo(cx, cy + 9);
+      ctx.stroke();
+    }
   }
 
   function label(text, x, y, size, color, align = 'center') {
@@ -317,357 +733,71 @@ export function createRenderer(canvas) {
     ctx.fillText(text, x, y);
   }
 
-  function drawBlock(block, px, py, wx, wy) {
-    ctx.drawImage(textureFor(block, variantAt(wx, wy)), px, py, TILE, TILE);
-  }
-
-  /** A block icon at an arbitrary size, for the hotbar; the same cached texture as the world. */
-  function drawIcon(block, px, py, size, variant) {
-    ctx.drawImage(textureFor(block, variant), px, py, size, size);
-  }
-
-  /**
-   * Cracks grow from the rim toward the middle of a roof cell as it nears its collapse limit.
-   * Severity is 0..1, so the first hairline appears early and a cell about to give way is covered.
-   */
-  function drawCracks(px, py, x, y, severity) {
-    const branches = 1 + Math.floor(severity * 3);
-    ctx.save();
-    ctx.lineCap = 'round';
-    for (let i = 0; i < branches; i += 1) {
-      const angle = hash3(x, y, i) * Math.PI * 2;
-      let cx = px + TILE * (0.5 + 0.3 * Math.cos(angle));
-      let cy = py + TILE * (0.5 + 0.3 * Math.sin(angle));
-      let dir = angle + Math.PI; // head inward from the rim
-      for (let s = 0; s < 3; s += 1) {
-        const len = TILE * (0.11 + severity * 0.15);
-        const nx = cx + Math.cos(dir) * len;
-        const ny = cy + Math.sin(dir) * len;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(nx, ny);
-        ctx.lineWidth = 1 + severity * 1.3;
-        ctx.strokeStyle = `rgba(18, 14, 12, ${0.4 + severity * 0.5})`;
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(cx + 0.8, cy + 0.8);
-        ctx.lineTo(nx + 0.8, ny + 0.8);
-        ctx.lineWidth = 0.8;
-        ctx.strokeStyle = `rgba(232, 220, 190, ${0.2 + severity * 0.55})`;
-        ctx.stroke();
-        cx = nx;
-        cy = ny;
-        // A small kink per segment keeps the crack from reading as a straight scratch.
-        dir += (hash3(x, y, i * 7 + s + 11) - 0.5) * 1.2;
-      }
-    }
-    ctx.restore();
-  }
-
-  /** Draw the visible mine and return the worst roof stress ratio on screen, for the HUD. */
-  function drawWorld(game) {
-    const { world, camera } = game;
-    let worst = 0;
-    const firstX = Math.max(0, Math.floor(camera.x));
-    const lastX = Math.min(world.width - 1, Math.ceil(camera.x + VIEW.width / TILE));
-    const firstY = Math.max(0, Math.floor(camera.y));
-    const lastY = Math.min(world.height - 1, Math.ceil(camera.y + VIEW.height / TILE));
-
-    for (let y = firstY; y <= lastY; y += 1) {
-      for (let x = firstX; x <= lastX; x += 1) {
-        const block = world.get(x, y);
-        if (block === AIR) continue;
-        const px = Math.round((x - camera.x) * TILE);
-        const py = Math.round((y - camera.y) * TILE);
-        drawBlock(block, px, py, x, y);
-
-        const ratio = roofRatioAt(world, x, y);
-        if (ratio > worst) worst = ratio;
-        if (ratio >= CRACK_START) {
-          // Map the last stretch before collapse onto the full crack range so the warning is
-          // readable while there is still time to back out from under the cell.
-          const severity = clamp01((ratio - CRACK_START) / (CRACK_FULL - CRACK_START));
-          drawCracks(px, py, x, y, severity);
-        }
-      }
-    }
-    return worst;
-  }
-
-  function drawFalls(game) {
-    for (const fall of game.falls) {
-      const px = Math.round((fall.x - game.camera.x) * TILE);
-      const py = Math.round((fall.y - game.camera.y) * TILE);
-      drawBlock(fall.block, px, py, fall.x, fall.y);
-      ctx.strokeStyle = 'rgba(255, 190, 120, 0.85)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(px + 1, py + 1, TILE - 2, TILE - 2);
-    }
-  }
-
-  function drawPlayer(game) {
-    const { body } = game.player;
-    const px = (body.x - game.camera.x) * TILE;
-    const py = (body.y - game.camera.y) * TILE;
-    const w = PLAYER.width * TILE;
-    const h = PLAYER.height * TILE;
-
-    // A small pool of lamp light travels with the digger; its reach shrinks as the lamp dies, which
-    // makes the meter legible in the mine itself rather than only in the HUD.
-    const ratio = clamp01(game.run.lamp.ratio);
-    const glow = ctx.createRadialGradient(px + w / 2, py + h / 2, 4, px + w / 2, py + h / 2, 56 + 90 * ratio);
-    glow.addColorStop(0, `rgba(255, 214, 140, ${0.12 + 0.14 * ratio})`);
-    glow.addColorStop(1, 'rgba(255, 214, 140, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(px - 140, py - 140, w + 280, h + 280);
-
-    ctx.fillStyle = '#f2c14e';
-    ctx.fillRect(px, py, w, h);
-    ctx.fillStyle = '#1b1409';
-    const eyeX = body.facing >= 0 ? px + w * 0.58 : px + w * 0.28;
-    ctx.fillRect(eyeX, py + h * 0.18, w * 0.14, h * 0.1);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
-    ctx.fillRect(px, py, w, 3);
-  }
-
-  function drawMouseCell(game, mouse) {
-    if (!mouse || game.run.mode !== MODE_PLAY) return;
-    const cell = game.cellAt(mouse);
-    const px = (cell.x - game.camera.x) * TILE;
-    const py = (cell.y - game.camera.y) * TILE;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(px + 0.5, py + 0.5, TILE - 1, TILE - 1);
-  }
-
-  function drawPanel(x, y, width, height) {
-    ctx.fillStyle = 'rgba(4, 6, 10, 0.72)';
-    ctx.fillRect(x, y, width, height);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1);
-  }
-
-  function drawBar(x, y, width, height, ratio, color) {
-    ctx.fillStyle = '#151924';
-    ctx.fillRect(x, y, width, height);
-    ctx.fillStyle = color;
-    // The fill is the meter: it shrinks as the lamp drains, so the width itself carries the value.
-    ctx.fillRect(x, y, width * clamp01(ratio), height);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1);
-  }
-
-  /** A thin notch on a bar, so a threshold reads as a line rather than a colour change alone. */
-  function drawTick(x, y, height) {
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-    ctx.fillRect(Math.round(x), y, 1, height);
-  }
-
-  /**
-   * Corner HUD only. The camera keeps the player in the middle of the view and both panels sit in
-   * the top corners, so the meter never covers the digger or the cell being aimed at.
-   */
-  function drawHud(game, roofRisk) {
-    const lamp = game.run.lamp;
-    const left = HUD_MARGIN;
-    const right = VIEW.width - HUD_MARGIN;
-    const barX = left + 8;
-    const barW = HUD_WIDTH - 16;
-
-    drawPanel(left, HUD_MARGIN, HUD_WIDTH, HUD_HEIGHT);
-    label('LAMP', left + 8, HUD_MARGIN + 13, 12, '#cdd3e0', 'left');
-    label(
-      lamp.critical ? 'CRITICAL' : `${Math.ceil(lamp.ratio * 100)}%`,
-      left + HUD_WIDTH - 8,
-      HUD_MARGIN + 13,
-      12,
-      lamp.critical ? '#ff5d4d' : '#cdd3e0',
-      'right',
-    );
-    drawBar(barX, HUD_MARGIN + 25, barW, 13, lamp.ratio, lampColor(lamp.ratio));
-    // The notch marks where CRITICAL begins, so the bar warns before the label flips.
-    drawTick(barX + barW * LAMP.criticalRatio, HUD_MARGIN + 24, 15);
-    label(`DEPTH ${Math.round(game.run.depth)} tiles`, left + 8, HUD_MARGIN + 58, 12, '#9aa3b8', 'left');
-    label(`TIER ${lamp.tier + 1}`, left + HUD_WIDTH - 8, HUD_MARGIN + 58, 11, '#6f788c', 'right');
-
-    const panelX = right - 208;
-    drawPanel(panelX, HUD_MARGIN, 208, HUD_HEIGHT);
-    label('GEMS', panelX + 10, HUD_MARGIN + 13, 12, '#9aa3b8', 'left');
-    label(`${game.run.gems} / ${ORE.target}`, right - 10, HUD_MARGIN + 13, 13, '#63f5d6', 'right');
-    label('ROOF RISK', panelX + 10, HUD_MARGIN + 38, 12, '#9aa3b8', 'left');
-    label(`${Math.round(clamp01(roofRisk) * 100)}%`, right - 10, HUD_MARGIN + 38, 12, roofColor(roofRisk), 'right');
-    drawBar(panelX + 10, HUD_MARGIN + 48, 188, 9, roofRisk, roofColor(roofRisk));
-    drawTick(panelX + 10 + 188 * CRACK_START, HUD_MARGIN + 47, 11);
-    label(
-      roofRisk >= 1 ? 'GIVE WAY' : roofRisk >= 0.75 ? 'FAILING' : roofRisk >= CRACK_START ? 'CRACKING' : 'HOLDING',
-      panelX + 10,
-      HUD_MARGIN + 68,
-      11,
-      roofRisk >= 0.75 ? '#ff5d4d' : '#9aa3b8',
-      'left',
-    );
-  }
-
-  /** Five stacks along the bottom: the block itself, its count, and which stack is selected. */
   function drawHotbar(game) {
-    if (game.run.mode !== MODE_PLAY) return;
     const slots = game.run.slots;
-    const width = slots.length * HOTBAR_SLOT + (slots.length - 1) * HOTBAR_GAP;
+    const size = 48;
+    const gap = 6;
+    const width = slots.length * size + (slots.length - 1) * gap;
     const x0 = Math.round((VIEW.width - width) / 2);
-    const y = VIEW.height - HOTBAR_SLOT - HOTBAR_BOTTOM;
+    const y = VIEW.height - size - 14;
+
     for (let i = 0; i < slots.length; i += 1) {
-      const x = x0 + i * (HOTBAR_SLOT + HOTBAR_GAP);
+      const x = x0 + i * (size + gap);
       const selected = i === game.run.selected;
-      ctx.fillStyle = selected ? 'rgba(26, 19, 11, 0.9)' : 'rgba(4, 6, 10, 0.72)';
-      ctx.fillRect(x, y, HOTBAR_SLOT, HOTBAR_SLOT);
-      ctx.strokeStyle = selected ? '#f2c14e' : 'rgba(255, 255, 255, 0.13)';
+      ctx.fillStyle = selected ? 'rgba(28, 22, 12, 0.92)' : 'rgba(8, 12, 18, 0.72)';
+      ctx.fillRect(x, y, size, size);
+      ctx.strokeStyle = selected ? '#f2c14e' : 'rgba(255, 255, 255, 0.16)';
       ctx.lineWidth = selected ? 2 : 1;
-      ctx.strokeRect(x + 0.5, y + 0.5, HOTBAR_SLOT - 1, HOTBAR_SLOT - 1);
+      ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
 
-      const slot = slots[i];
-      if (slot.kind !== AIR && slot.count > 0) {
-        const pad = 6;
-        drawIcon(slot.kind, x + pad, y + pad, HOTBAR_SLOT - pad * 2, i % TEX_VARIANTS);
-        // Dark shadow under the count keeps it legible over any texture.
-        label(String(slot.count), x + HOTBAR_SLOT - 4, y + HOTBAR_SLOT - 8, 11, '#120d07', 'right');
-        label(String(slot.count), x + HOTBAR_SLOT - 5, y + HOTBAR_SLOT - 9, 11, '#f3efe6', 'right');
+      const stack = slots[i];
+      if (stack.kind !== AIR && stack.count > 0) {
+        const pad = 7;
+        ctx.drawImage(textureFor(stack.kind, 2, 0), x + pad, y + pad, size - pad * 2, size - pad * 2);
+        label(String(stack.count), x + size - 5, y + size - 9, 11, 'rgba(10, 8, 6, 0.85)', 'right');
+        label(String(stack.count), x + size - 6, y + size - 10, 11, '#f4f0e6', 'right');
       }
-      label(String(i + 1), x + 4, y + 8, 9, 'rgba(255, 255, 255, 0.4)', 'left');
+      label(String(i + 1), x + 5, y + 9, 9, 'rgba(255, 255, 255, 0.42)', 'left');
     }
+
+    const stack = slots[game.run.selected];
+    const name = stack && stack.kind !== AIR ? BLOCK_NAME[stack.kind] : 'Pocket empty';
+    label(name, VIEW.width / 2, y - 14, 13, 'rgba(255, 255, 255, 0.88)');
   }
 
-  function drawBuriedIcon(cx, cy) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.fillStyle = '#4a2419';
-    ctx.strokeStyle = '#ff8a66';
-    ctx.lineWidth = 2;
-    const slabs = [
-      [-42, -28, 42],
-      [2, -28, 42],
-      [-24, 2, 48],
-      [26, 6, 40],
-      [-4, 36, 52],
-    ];
-    for (const [x, y, size] of slabs) {
-      ctx.fillRect(x, y, size, 24);
-      ctx.strokeRect(x + 0.5, y + 0.5, size - 1, 23);
-      ctx.beginPath();
-      ctx.moveTo(x + size * 0.25, y + 4);
-      ctx.lineTo(x + size * 0.45, y + 13);
-      ctx.lineTo(x + size * 0.3, y + 20);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  function drawDarkIcon(cx, cy) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.strokeStyle = '#8fb8ff';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(0, -4, 26, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-12, 20);
-    ctx.lineTo(12, 20);
-    ctx.moveTo(-9, 28);
-    ctx.lineTo(9, 28);
-    ctx.stroke();
-    ctx.strokeStyle = '#ff5d4d';
-    ctx.beginPath();
-    ctx.moveTo(-22, -30);
-    ctx.lineTo(22, 24);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function drawOverlay(game, best) {
-    const { mode, reason } = game.run;
-    if (mode === MODE_PLAY) return;
+  /** The click-to-enter card: controls, title and a reminder that the pointer is free. */
+  function drawIntro() {
+    ctx.fillStyle = 'rgba(6, 10, 18, 0.55)';
+    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
 
     const cx = VIEW.width / 2;
     const cy = VIEW.height / 2;
+    ctx.fillStyle = 'rgba(7, 12, 20, 0.72)';
+    ctx.fillRect(cx - 300, cy - 150, 600, 300);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx - 299.5, cy - 149.5, 599, 299);
 
-    if (mode === MODE_TITLE) {
-      ctx.fillStyle = 'rgba(4, 5, 9, 0.74)';
-      ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-      label('VEINLIGHT', cx, cy - 70, 64, '#63f5d6');
-      label('Six gems. One lamp. A roof that remembers every block you take.', cx, cy - 10, 18, '#d8dce8');
-      label('A / D move   W or Space jump   left click dig   right click build   P pause', cx, cy + 32, 14, '#9aa3b8');
-      label('Click or press Space to enter the mine', cx, cy + 82, 16, '#f2c14e');
-      if (best > 0) label(`Best escape: ${best}s`, cx, cy + 112, 14, '#9aa3b8');
-      return;
-    }
-
-    if (mode === MODE_PAUSED) {
-      ctx.fillStyle = 'rgba(4, 5, 9, 0.74)';
-      ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-      label('PAUSED', cx, cy - 10, 52, '#d8dce8');
-      label('P or Escape to keep digging', cx, cy + 48, 16, '#9aa3b8');
-      return;
-    }
-
-    if (mode === MODE_WON) {
-      ctx.fillStyle = 'rgba(2, 12, 11, 0.8)';
-      ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-      label('YOU MADE IT OUT', cx, cy - 70, 52, '#63f5d6');
-      label(reason, cx, cy - 8, 22, '#d8dce8');
-      label(`SCORE ${scoreOf(game.run)}`, cx, cy + 50, 30, '#f2c14e');
-      label('Click or press Space to dive again', cx, cy + 100, 16, '#d8dce8');
-      return;
-    }
-
-    if (mode === MODE_LOST) {
-      const buried = reason === BURIED_REASON;
-      const dark = reason === DARK_REASON;
-      const accent = buried ? '#ff7a5c' : '#8fb8ff';
-      // Two clearly different palettes, icons and headlines: rock and heat for a cave-in, cold blue
-      // and a dead wick for the lamp. The reason line is the run's own string, never rewritten.
-      ctx.fillStyle = buried ? 'rgba(34, 8, 5, 0.84)' : 'rgba(2, 7, 19, 0.88)';
-      ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-      ctx.fillStyle = accent;
-      ctx.fillRect(0, 0, VIEW.width, 4);
-      if (buried) drawBuriedIcon(cx, cy - 188);
-      else drawDarkIcon(cx, cy - 188);
-      label(
-        buried ? 'BURIED' : dark ? 'DARKNESS' : 'THE MINE WINS',
-        cx,
-        cy - 116,
-        54,
-        accent,
-      );
-      label(reason, cx, cy - 62, 24, '#eef1f8');
-      label('FINAL SCORE', cx, cy - 14, 12, '#aab2c5');
-      label(String(scoreOf(game.run)), cx, cy + 16, 34, '#f2c14e');
-      label(
-        `${game.run.gems} / ${ORE.target} gems  ·  ${Math.round(game.run.depth)} tiles deep`,
-        cx,
-        cy + 52,
-        15,
-        '#aab2c5',
-      );
-      label('Click or press Space to try again', cx, cy + 100, 16, '#d8dce8');
-    }
+    label('VEINLIGHT', cx, cy - 92, 54, '#f2c14e');
+    label('A first-person voxel mine: dig it, stack it, build in it.', cx, cy - 42, 16, '#d8dce8');
+    label('WASD walk   Space jump   Mouse look', cx, cy + 4, 14, '#9fb0c6');
+    label('Left click dig   Right click place   1-5 pick a stack', cx, cy + 28, 14, '#9fb0c6');
+    label('Click to enter the mine', cx, cy + 86, 17, '#63f5d6');
   }
 
-  function draw(game, mouse, best) {
-    const gradient = ctx.createLinearGradient(0, 0, 0, VIEW.height);
-    gradient.addColorStop(0, '#15110c');
-    gradient.addColorStop(1, '#070604');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  function draw(game, showHud) {
+    const camera = game.camera;
+    drawSky();
+    const faces = collectFaces(game);
+    for (const record of faces) drawFace(record, camera);
 
-    const roofRisk = drawWorld(game);
-    drawMouseCell(game, mouse);
-    drawFalls(game);
-    drawPlayer(game);
-    drawHud(game, roofRisk);
+    if (!showHud) {
+      drawIntro();
+      return;
+    }
+    if (game.run.target) drawTargetBox(camera, game.run.target);
+    drawCrosshair();
     drawHotbar(game);
-    drawOverlay(game, best);
   }
 
   return { draw };
