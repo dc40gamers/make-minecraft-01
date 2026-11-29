@@ -1,9 +1,9 @@
 # Project knowledge
 
-A browser voxel sandbox game entered in make.fun's "Make Minecraft (with a twist!)" bounty.
-The game is static files under `game/` (HTML + ES modules on a canvas), served by a tiny Node static
-server. No `package.json`, no bundler, no install step, no network requests: Node 22 runs the
-TypeScript tooling as-is (erasable syntax only).
+RUNEWRIGHT, a browser voxel game where mining is a spoken spell rather than a swung tool, entered in
+make.fun's "Make Minecraft (with a twist!)" bounty. The game is static files under `game/` (HTML + ES
+modules on a canvas), served by a tiny Node static server. No `package.json`, no bundler, no install
+step, no network requests: Node 22 runs the TypeScript tooling as-is (erasable syntax only).
 
 **Read `AGENT.md` first.** It holds the bounty's rules (recorded Freebuff-only session, original
 remix with its own name/blocks/art/sounds, nothing from Minecraft) and the submission procedure;
@@ -17,9 +17,14 @@ those rules govern this repo.
   - `config.js` — every tuning number: block ids and names, world size, player box, pocket, camera, render fog.
   - `camera.js` — yaw/pitch, 89 degree pitch clamp, perspective basis and point projection.
   - `raycast.js` — DDA voxel walk from the eye: hit block, face normal, distance, 5 block reach.
-  - `world.js` — `Uint8Array` 3D grid plus generation: grass hills, caves, entrance tunnel, cafe, trees.
+  - `world.js` — `Uint8Array` 3D grid plus generation: grass hills, caves, entrance tunnel, cafe, trees,
+    mantle rings.
   - `player.js` — 1.8 tall body box, gravity, per-axis AABB collision, camera at 1.62 eye height.
-  - `game.js` — rules: dig, place against the hit face, pocket filing, hotbar selection.
+  - `magic.js` — the six-phrase spell grammar (`SPELLS`), CAHAYA light battery, ESENSI purse, dead and
+    waiting-for-light state.
+  - `gaben.js` — the misspelling creature: spawn ahead, rise, chase, drain light, pop on a BALIK ray.
+  - `game.js` — rules: read and pay for the open phrase, dig/place/petrify/tunnel, ceiling collapse,
+    pocket filing, mantle recharge, hotbar selection.
   - `render.js` — 3D canvas painter: visible faces only, sorted far to near, 16x16 textured tiles with
     shaded sides and bottoms, distance fog, sky, target outline, crosshair and hotbar.
   - `input.js` — pointer lock, mouse look deltas, yaw-relative WASD, space, mouse buttons, Digit 1-5.
@@ -52,6 +57,10 @@ There is no test suite, linter or build. Verify by playing in a desktop browser 
   declarations.
 - Simulation runs in fixed `STEP` (1/60 s) steps; rendering is separate. Input is read per frame and
   consumed once (`takeLook`, `takeSlot`); holding a mouse button repeats dig/place on a timer.
+- Runes are pressed into an open phrase (max 3) and resolved by a click: left = dig-side spell, right =
+  build-side spell. A click within `RUNE_CLICK_GUARD` of a rune press is held so the rune lands first.
+- Plain right click builds without runes; plain left click does nothing, because hands cannot dig.
+  Invalid or unaffordable phrases birth a GABEN. Do not delete the cafe or the magic system.
 - `camera.sync()` must run after the camera's yaw, pitch or position changes; `game.step` does this
   every step, and the shot staging calls it directly.
 - World cells are indexed `(y * depth + z) * width + x`, y up. Outside the grid reads as air; the
