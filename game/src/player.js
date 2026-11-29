@@ -1,6 +1,6 @@
-// The player is an axis-aligned box that walks, falls and jumps through the voxel grid. Each axis is
-// moved and checked on its own, so sliding along a wall is free and nothing ever tunnels into a
-// block. The camera rides at eye height above the feet.
+// The player is an axis-aligned box that walks, falls and jumps through the voxel grid. Each axis
+// is moved and checked on its own, so sliding along a wall is free and nothing ever tunnels into
+// a block. The camera rides at eye height above the feet.
 import { PLAYER } from './config.js';
 
 const EPS = 1e-4;
@@ -61,10 +61,10 @@ export function createPlayer(world) {
       body.y = nextY;
     } else {
       if (body.vy <= 0) {
-        body.y = Math.floor(nextY) + 1; // land on the top of the block the feet entered
+        body.y = Math.floor(nextY) + 1;
         body.onGround = true;
       } else {
-        body.y = Math.floor(nextY + PLAYER.height) - PLAYER.height - 0.001; // bump the head
+        body.y = Math.floor(nextY + PLAYER.height) - PLAYER.height - 0.001;
       }
       body.vy = 0;
     }
@@ -73,8 +73,10 @@ export function createPlayer(world) {
     body.x = Math.min(world.width - half - 0.02, Math.max(half + 0.02, body.x));
     body.z = Math.min(world.depth - half - 0.02, Math.max(half + 0.02, body.z));
 
-    // If a placed block did end up inside the box, climb out rather than sticking.
-    for (let guard = 0; guard < 4 && collides(body.x, body.y, body.z); guard += 1) body.y += 1;
+    // If a placed block ended up inside the box, climb out rather than sticking.
+    for (let guard = 0; guard < 4 && collides(body.x, body.y, body.z); guard += 1) {
+      body.y += 1;
+    }
   }
 
   /** Point the camera from the feet: eye height is 1.62 blocks up. */
