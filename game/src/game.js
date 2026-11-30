@@ -339,6 +339,10 @@ export function createGame(random) {
   function step(dt, input) {
     run.time += dt;
 
+    // Lean the view into the walk; a frozen body leans on nothing, so it eases level while dark.
+    const walk = magic.dead ? { x: 0, z: 0 } : input.move;
+    camera.lean(dt, walk.x, walk.z);
+
     if (!magic.dead) {
       if (input.slot >= 0 && input.slot < POCKET.size) run.selected = input.slot;
 
