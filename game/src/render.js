@@ -568,10 +568,11 @@ export function createRenderer(canvas) {
       labelFit(magic.message, cx, baseY - 30, 13, magic.flash > 0 ? '#ff8a5c' : '#d8e6ff', maxWidth);
     }
     if (magic.draft.length === 0) {
-      labelFit('Q BALIK   Shift+W KUKUH   E SULAP   R JADI   ·   klik untuk menutup ejaan', cx, baseY, 11, 'rgba(210, 230, 255, 0.42)', maxWidth);
+      // Keep the help text small and out of the centre of the view so it does not mask the world.
+      labelFit('Q BALIK · Shift+W KUKUH · E SULAP · R JADI · klik menutup ejaan', VIEW.width - 16, 24, 10, 'rgba(210, 230, 255, 0.34)', VIEW.width - 32, 'right');
       return;
     }
-    let size = 13, pad = 9, gap = 30, height = 24;
+    let size = 15, pad = 10, gap = 34, height = 28;
     let widths = [], total = 0;
     for (;;) {
       ctx.font = `bold ${size}px ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -580,28 +581,32 @@ export function createRenderer(canvas) {
       for (const width of widths) total += width;
       if (total <= maxWidth || size <= 8) break;
       size -= 1;
-      pad = Math.max(4, Math.round((9 * size) / 13));
-      gap = Math.max(14, Math.round((30 * size) / 13));
-      height = Math.max(18, Math.round((24 * size) / 13));
+      pad = Math.max(4, Math.round((10 * size) / 15));
+      gap = Math.max(16, Math.round((34 * size) / 15));
+      height = Math.max(20, Math.round((28 * size) / 15));
     }
     let x = Math.max(16, cx - total / 2);
     for (let i = 0; i < magic.draft.length; i += 1) {
       const name = magic.draft[i];
       const width = widths[i];
       const color = RUNE_COLOR[name] || '#ffffff';
-      ctx.fillStyle = 'rgba(8, 12, 20, 0.82)';
+      ctx.fillStyle = 'rgba(4, 8, 16, 0.92)';
       ctx.fillRect(x, baseY - height / 2, width, height);
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 2;
       ctx.strokeRect(x + 0.75, baseY - height / 2 + 0.75, width - 1.5, height - 1.5);
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = 6;
       labelFit(name, x + width / 2, baseY, size, color, width - 6);
+      ctx.restore();
       x += width;
       if (i < magic.draft.length - 1) {
         label('→', x + gap / 2, baseY, Math.max(10, size + 1), 'rgba(255, 255, 255, 0.45)');
         x += gap;
       }
     }
-    labelFit(`− ${magic.draft.length * MAGIC.runeCost} CAHAYA`, cx, baseY + height / 2 + 12, 10, 'rgba(190, 230, 255, 0.6)', maxWidth);
+    labelFit(`− ${magic.draft.length * MAGIC.runeCost} CAHAYA`, cx, baseY + height / 2 + 14, 11, 'rgba(190, 230, 255, 0.78)', maxWidth);
   }
 
   function drawBlackout(game) {

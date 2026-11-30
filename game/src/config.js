@@ -129,14 +129,14 @@ export const MAGIC = {
 // the floor over `riseTime`. It drifts toward the player slower than they walk, and only eats light
 // once it is properly touching; BALIK aimed at it pops it.
 export const GABEN = {
-  speed: 1.15,
-  drain: 4,
-  touch: 0.7,
+  speed: 0.75,
+  drain: 3,
+  touch: 0.55,
   spawnAheadMin: 3,
   spawnAheadMax: 4,
   spawnSide: 1.1,
   spawnHeight: 1.15,
-  riseTime: 0.6,
+  riseTime: 1.0,
   killRadius: 0.9,
   max: 10,
   size: 0.45,
