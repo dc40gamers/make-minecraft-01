@@ -273,7 +273,8 @@ export function createGame(random) {
    * both birth a GABEN, flash the HUD and throw the phrase away.
    */
   function blunder(reason) {
-    gabens.spawnAhead(player, camera, random);
+    // A short delay before the first GABEN is born, so the misspeaking player sees it rise.
+    setTimeout(() => gabens.spawnAhead(player, camera, random), 250);
     magic.flash = 1;
     magic.say(reason === 'cahaya' ? 'CAHAYA TIDAK CUKUP' : 'EJAAN SALAH');
     magic.cancel();
@@ -435,6 +436,8 @@ export function createGame(random) {
       if (input.runes.length > 0) run.runeGuard = RUNE_SETTLE;
 
       magic.update(dt, onMantle());
+      // Keep the displayed light rounded and never negative.
+      magic.light = Math.max(0, Math.round(magic.light * 100) / 100);
 
       const hit = aim();
 
@@ -471,6 +474,7 @@ export function createGame(random) {
       // Dark: the body and the phrase are frozen; only the slow climb back to light moves.
       player.syncCamera(camera);
       magic.update(dt, false);
+      magic.light = Math.max(0, Math.round(magic.light * 100) / 100);
       run.digTimer = 0;
       run.placeTimer = 0;
       run.runeGuard = 0;
